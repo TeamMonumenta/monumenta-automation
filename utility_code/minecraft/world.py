@@ -1,6 +1,5 @@
 import os
 import math
-import shutil
 from pathlib import Path
 
 from minecraft.level_dat import LevelDat
@@ -62,15 +61,7 @@ class World():
     def copy_to(self, path, min_x=-math.inf, min_y=-math.inf, min_z=-math.inf, max_x=math.inf, max_y=math.inf, max_z=math.inf, regenerate_uuids=True, clear_world_uuid=False, clear_score_data=True):
         os.makedirs(path)
         if self.level_dat is not None:
-            # Name the copy after its destination folder, not the source world.
-            dest_name = os.path.basename(os.path.normpath(path))
-            if self.level_dat.nbt.has_path('Data.LevelName'):
-                self.level_dat.nbt.at_path('Data.LevelName').value = dest_name
             self.level_dat.save(os.path.join(path, 'level.dat'))
-        # Copy the monumenta/ subdirectory verbatim if present (sub-world metadata that must travel with the copy).
-        monumenta_src = self._path / 'monumenta'
-        if monumenta_src.is_dir():
-            shutil.copytree(monumenta_src, os.path.join(path, 'monumenta'))
         new_world = World(path)
         for region in self.iter_regions(min_x=min_x, min_y=min_y, min_z=min_z, max_x=max_x, max_y=max_y, max_z=max_z, read_only=True):
             try:

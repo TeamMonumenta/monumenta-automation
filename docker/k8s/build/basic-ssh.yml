@@ -17,6 +17,8 @@ spec:
       labels:
         app: basic-ssh
     spec:
+      automountServiceAccountToken: false
+      # No fsGroup: it would add group read to the host key secrets, and sshd refuses those
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -27,6 +29,15 @@ spec:
                 values:
                 - monumenta-18
       volumes:
+        # Writable directories under the read-only root filesystem
+        - name: run
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir: {}
+        - name: home
+          emptyDir: {}
         - name: nfs-data
           hostPath:
             type: Directory
@@ -187,10 +198,6 @@ spec:
           secret:
             secretName: authorized-keys-config
             defaultMode: 292
-        - name: ssh-host-dsa-key
-          secret:
-            secretName: ssh-host-dsa-key
-            defaultMode: 292
         - name: ssh-host-ecdsa-key
           secret:
             secretName: ssh-host-ecdsa-key
@@ -203,10 +210,6 @@ spec:
           secret:
             secretName: ssh-host-rsa-key
             defaultMode: 256
-        - name: ssh-host-dsa-key-pub
-          secret:
-            secretName: ssh-host-dsa-key-pub
-            defaultMode: 292
         - name: ssh-host-ecdsa-key-pub
           secret:
             secretName: ssh-host-ecdsa-key-pub
@@ -225,11 +228,34 @@ spec:
         imagePullPolicy: Always
         tty: false
         stdin: false
+        securityContext:
+          runAsUser: 0
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          seccompProfile:
+            type: RuntimeDefault
+          capabilities:
+            drop: ["ALL"]
+            # SYS_CHROOT: sshd chroots its pre-auth child into /run/sshd
+            add: ["NET_BIND_SERVICE", "SETUID", "SETGID", "CHOWN", "SYS_CHROOT"]
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "128Mi"
+          limits:
+            cpu: "2"
+            memory: "4Gi"
         ports:
         - containerPort: 22
           hostPort: 8822
           hostIP: "37.187.56.103" # The node's external facing IP address
         volumeMounts:
+        - name: run
+          mountPath: /run
+        - name: tmp
+          mountPath: /tmp
+        - name: home
+          mountPath: /home/epic
         - name: nfs-data
           mountPath: /home/epic/data
         - name: nfs-dev1-logs
@@ -321,9 +347,6 @@ spec:
         - name: authorized-keys-config
           mountPath: /home/epic/.ssh/authorized_keys
           subPath: authorized_keys
-        - name: ssh-host-dsa-key
-          mountPath: /etc/ssh/ssh_host_dsa_key
-          subPath: ssh_host_dsa_key
         - name: ssh-host-ecdsa-key
           mountPath: /etc/ssh/ssh_host_ecdsa_key
           subPath: ssh_host_ecdsa_key
@@ -333,9 +356,6 @@ spec:
         - name: ssh-host-rsa-key
           mountPath: /etc/ssh/ssh_host_rsa_key
           subPath: ssh_host_rsa_key
-        - name: ssh-host-dsa-key-pub
-          mountPath: /etc/ssh/ssh_host_dsa_key.pub
-          subPath: ssh_host_dsa_key.pub
         - name: ssh-host-ecdsa-key-pub
           mountPath: /etc/ssh/ssh_host_ecdsa_key.pub
           subPath: ssh_host_ecdsa_key.pub
@@ -345,3 +365,58 @@ spec:
         - name: ssh-host-rsa-key-pub
           mountPath: /etc/ssh/ssh_host_rsa_key.pub
           subPath: ssh_host_rsa_key.pub
+---
+apiVersion: "cilium.io/v2"
+kind: CiliumNetworkPolicy
+metadata:
+  name: "basic-ssh-firewall"
+  namespace: build
+spec:
+  description: "Dev SSH box: SSH in; forwarding only to build/stage/volt shards"
+  endpointSelector:
+    matchLabels:
+      app: basic-ssh
+  enableDefaultDeny:
+    egress: true
+    ingress: true
+  ingress:
+    - fromEntities:
+        - host
+    # SSH through hostPort 8822
+    - fromEntities:
+        - world
+      toPorts:
+        - ports:
+            - port: "22"
+              protocol: TCP
+  egress:
+    # DNS, so SSH forwarding by service name (e.g. white-demo.build) resolves.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"
+    # Forwarding to shards' Minecraft port and build shards' debugger (JDWP, 9000), by service
+    # name or pod IP (a NodePort is the 'host' entity and is dropped). Other dev services go
+    # through the admin tools.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: build
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: stage
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: volt
+      toPorts:
+        - ports:
+            - port: "25566"
+              protocol: TCP
+            - port: "9000"
+              protocol: TCP
