@@ -1,0 +1,19 @@
+# Installed into both python3 and pypy3 in the automation bot image, so scripts run under either.
+# Versions are exact and Dependabot proposes updates. Their own dependencies are not pinned.
+
+aiohttp==3.14.5
+discord.py==2.7.1
+feedparser==6.0.14
+GitPython==3.2.1
+kubernetes==37.0.3
+numpy==2.4.6
+# 1.5.0 fails every connection under pypy 8 with "BufferError: Existing exports of data",
+# see https://github.com/pypy/pypy/issues/5612
+pika==1.4.4
+PyYAML==6.0.4
+redis==8.2.0
+requests==2.34.2
+
+# Used by quarry. 4.1 and later break its chunk and NBT code.
+bitstring==4.0.2
+mutf8==1.1.0

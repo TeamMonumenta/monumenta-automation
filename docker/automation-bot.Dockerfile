@@ -1,3 +1,22 @@
+# syntax=docker/dockerfile:1
+
+# pypy and redis-cli come from exact tags so rebuilds are repeatable; Dependabot proposes updates.
+# pypy's ssl module links the system OpenSSL. The bookworm build works with Ubuntu 24.04's 3.0,
+# the trixie one needs 3.3.
+FROM pypy:3.11-7.3.23-slim-bookworm AS pypy
+FROM redis:7.4.6 AS redis
+
+# Builds wheels for both interpreters, so the final image needs no compiler
+FROM ubuntu:24.04 AS wheels
+ENV PIP_BREAK_SYSTEM_PACKAGES=true
+RUN apt-get update && \
+	apt-get install -y --no-install-recommends build-essential ca-certificates libyaml-dev python3-dev python3-pip && \
+	rm -rf /var/lib/apt/lists/*
+COPY --from=pypy /opt/pypy /opt/pypy
+RUN --mount=type=bind,source=docker/automation-bot-requirements.txt,target=/requirements.txt \
+	pip3 wheel --no-cache-dir -r /requirements.txt -w /wheels/cpython && \
+	/opt/pypy/bin/pypy3 -m pip wheel --no-cache-dir -r /requirements.txt -w /wheels/pypy
+
 FROM ubuntu:24.04
 
 # Check for mandatory build arguments
@@ -12,50 +31,27 @@ ENV USERHOME=/home/$USERNAME
 
 ENV PIP_BREAK_SYSTEM_PACKAGES=true
 
-RUN apt update && \
-	apt install -y build-essential curl && \
-# Install redis tools
-	cd /tmp && \
-	curl -O https://download.redis.io/releases/redis-7.4.0.tar.gz && \
-	tar xzf redis-7.4.0.tar.gz && \
-	cd redis-7.4.0 && \
-	make -j 4 && \
-	make install && \
-	apt update && \
-	apt install -y software-properties-common && \
-	add-apt-repository -y ppa:pypy/ppa && \
-	apt update && \
-	apt upgrade -y && \
-	apt install -y --no-install-recommends python3 python3-flask python3-pip python3-setuptools python3-numpy python3-git zip unzip pigz python3-dev libtool curl liblz4-tool netcat-openbsd pypy3 git parallel patch mariadb-client rsync wget bzip2 && \
-	rm -rf /var/lib/apt/lists/* && \
-	pip3 install wheel discord.py kubernetes pika "redis<4.2.0" "bitstring<4.1.0" git+https://github.com/gentlegiantJGC/mutf8.git feedparser && \
-# Install rclone
-	curl -O https://downloads.rclone.org/rclone-current-linux-amd64.zip && \
-	unzip rclone-current-linux-amd64.zip && \
-	cd rclone-*-linux-amd64 && \
-	cp rclone /usr/bin/ && \
-	chown root:root /usr/bin/rclone && \
-	chmod 755 /usr/bin/rclone && \
-	rclone --version && \
-	# Remove default ubuntu user
-	userdel --remove ubuntu && \
-	# Add the new user
+RUN apt-get update && \
+	apt-get upgrade -y && \
+	apt-get install -y --no-install-recommends ca-certificates git libgdbm6t64 libsqlite3-0 libyaml-0-2 lz4 mariadb-client netcat-openbsd pigz python3 python3-pip rsync zip && \
+	rm -rf /var/lib/apt/lists/*
+
+RUN userdel --remove ubuntu && \
 	groupadd -g $GID $USERNAME && \
 	# NOTE! -l flag prevents creation of gigabytes of sparse log file for some reason
-	useradd -lms /bin/bash -u $UID -g $GID $USERNAME && \
-	wget https://downloads.python.org/pypy/pypy3.11-v7.3.20-linux64.tar.bz2 && \
-	tar xjf pypy3.11-v7.3.20-linux64.tar.bz2 && \
-	rm -f pypy3.11-v7.3.20-linux64.tar.bz2 && \
-	ln -s /opt/pypy3.11-v7.3.20-linux64/bin/pypy3 /usr/local/bin/pypy3 && \
-	ln -s /opt/pypy3.11-v7.3.20-linux64/bin/pypy /usr/local/bin/pypy && \
-	pypy3 -m pip install wheel discord.py kubernetes pika "redis<4.2.0" "bitstring<4.1.0" git+https://github.com/gentlegiantJGC/mutf8.git feedparser
+	useradd -lms /bin/bash -u $UID -g $GID $USERNAME
 
-# These are included in Debian (and thus Ubuntu) and need to be skipped:
-	#pip3 install -U pyyaml && \
-	#wget https://bootstrap.pypa.io/pip/3.8/get-pip.py && \
-	#pypy3 get-pip.py && \
-	#rm -f get-pip.py && \
-	#pypy3 -m pip install pyyaml
+COPY --from=redis /usr/local/bin/redis-cli /usr/local/bin/redis-cli
+# Only pypy3 and pypy go on the PATH; /opt/pypy/bin also has python and pip, which would shadow the system ones
+COPY --from=pypy /opt/pypy /opt/pypy
+RUN ln -s /opt/pypy/bin/pypy3 /usr/local/bin/pypy3 && \
+	ln -s /opt/pypy/bin/pypy /usr/local/bin/pypy
+
+# The same packages for both interpreters, so any script runs under either
+RUN --mount=type=bind,source=docker/automation-bot-requirements.txt,target=/requirements.txt \
+	--mount=type=bind,from=wheels,source=/wheels,target=/wheels \
+	pip3 install --no-cache-dir --no-index --find-links /wheels/cpython -r /requirements.txt && \
+	pypy3 -m pip install --no-cache-dir --no-index --find-links /wheels/pypy -r /requirements.txt
 
 USER $USERNAME
 
@@ -70,4 +66,10 @@ COPY discord_bots $USERHOME/MCEdit-And-Automation/discord_bots
 COPY utility_code $USERHOME/MCEdit-And-Automation/utility_code
 
 WORKDIR $USERHOME/MCEdit-And-Automation
+
+RUN --mount=type=bind,source=docker/automation-bot-check.py,target=/tmp/check.py \
+	python3 /tmp/check.py && \
+	pypy3 /tmp/check.py && \
+	redis-cli --version
+
 CMD ["./discord_bots/automation_bot/automation_bot.py"]
