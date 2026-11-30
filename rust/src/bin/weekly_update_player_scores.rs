@@ -177,6 +177,8 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
         // }
 
         /* Reset dungeon scores if their StartDate is more than old enough for them to expire */
+        update_instance_scores(scores, days_since_epoch, "StartDateTutorial", 14, &["InstanceTutorial"]);
+
         update_instance_scores(scores, days_since_epoch, "StartDateLabs", 28, &["InstanceLabs", "LootroomLabs"]);
         update_instance_scores(scores, days_since_epoch, "StartDateWhite", 28, &["InstanceWhite", "LootroomWhite"]);
         update_instance_scores(scores, days_since_epoch, "StartDateOrange", 28, &["InstanceOrange", "LootroomOrange"]);
