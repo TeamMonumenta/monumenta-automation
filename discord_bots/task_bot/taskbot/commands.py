@@ -311,9 +311,11 @@ class CommandHandler:
                "labels": " ".join(self.store.labels())}
         usage = '''
 **Commands everyone can use:**
-`{prefix} add [label1,label2,...] <description>`
-    Adds a new {single} with the given (optional) label(s)
-    Label must be one of: {labels}
+`{prefix} add [#label1,label2,...] <description>`
+    Adds a new {single}
+    To add labels, put a single # followed by a comma separated list of labels
+    Example: `~bug add #boss,plugin Kaul is broken again`
+    Labels must be one of: {labels}
     Alias: report
 
 `{prefix} search labels,priorities,limit`
@@ -500,7 +502,7 @@ class CommandHandler:
 {prefix} add [label] <description>
 ```
 Example:```
-{prefix} add quest Bihahiahihaaravi refuses to talk to me when I'm wearing a fedora
+{prefix} add #quest Bihahiahihaaravi refuses to talk to me when I'm wearing a fedora
 ```
 You can also attach an image to your message to include it in the {single}
 '''.format(prefix=self.prefix, single=self.single))
