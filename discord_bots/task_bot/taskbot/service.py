@@ -236,10 +236,7 @@ class TaskService:
         return entry
 
     def match_labels(self, raw: str) -> tuple[list[str], bool]:
-        """Prefix-match comma separated labels. Labels are only applied if the list begins with #. Returns (matched, any_failed)."""
-        if raw[0] != "#":
-            return [], False
-        raw = raw[1:]
+        """Prefix-match comma separated labels. Returns (matched, any_failed)."""
         good: list[str] = []
         failed = False
         active = self.store.labels()
