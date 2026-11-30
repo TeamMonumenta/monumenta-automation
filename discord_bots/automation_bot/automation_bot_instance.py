@@ -776,6 +776,7 @@ class AutomationBotInstance(commands.Cog):
         if self._event_alerts_channel is None:
             return
 
+        shard = gameplay_event.get("shard", "UNKNOWN")
         event_id = gameplay_event.get("event_id", "UNKNOWN")
         eta = gameplay_event.get("ETA", None)
         threshold = datetime.utcnow() + timedelta(minutes=2)
@@ -792,7 +793,7 @@ class AutomationBotInstance(commands.Cog):
             if role:
                 role_mention = f' {role.mention}'
 
-        formatted_message = f'{display_name} is starting {get_discord_timestamp(eta, ":R")}{role_mention}'
+        formatted_message = f'{display_name} is starting on {shard} {get_discord_timestamp(eta, ":R")}{role_mention}'
         await self._event_alerts_channel.send(formatted_message)
 
 
