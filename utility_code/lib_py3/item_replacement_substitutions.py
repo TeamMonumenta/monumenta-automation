@@ -424,6 +424,23 @@ class SubtituteItems(SubstitutionRule):
                 ["minecraft:ghast_tear", "Swift Tide Charm", "minecraft:ghast_tear", "Greater Tide Charm"],
                 ["minecraft:fire_charge", "Swift Charm of Destruction", "minecraft:fire_charge", "Greater Charm of Destruction"],
                 ["minecraft:podzol", "Swift Charm of Tremors", "minecraft:podzol", "Sedated Charm of Tremors"],
+
+                # Gale Shot -> Wind Bomb
+                ["minecraft:bone_meal", "Lesser Charm of the Tempest", "minecraft:tnt", "Lesser Gale Charm"],
+                ["minecraft:bone_meal", "Greater Charm of the Tempest", "minecraft:tnt", "Greater Gale Charm"],
+                ["minecraft:bone_meal", "Focused Charm of the Tempest", "minecraft:tnt", "Explosive Gale Charm"],
+                ["minecraft:bone_meal", "Sedated Charm of the Tempest", "minecraft:tnt", "Sedated Gale Charm"],
+
+                # Quiver Storm -> Lockdown
+                ["minecraft:blaze_rod", "Lesser Barrage Charm", "minecraft:ender_eye", "Lesser Charm of Precision"],
+                ["minecraft:blaze_rod", "Greater Barrage Charm", "minecraft:ender_eye", "Greater Charm of Precision"],
+                ["minecraft:blaze_rod", "Focused Barrage Charm", "minecraft:ender_eye", "Focused Charm of Precision"],
+                ["minecraft:blaze_rod", "Swift Barrage Charm", "minecraft:ender_eye", "Swift Charm of Precision"],
+
+                # Parting Shot -> Shrapnel Bomb
+                ["minecraft:tripwire_hook", "Lesser Charm of Escape", "minecraft:flint", "Lesser Shattering Charm"],
+                ["minecraft:tripwire_hook", "Hasty Charm of Escape", "minecraft:flint", "Swift Shattering Charm"],
+                ["minecraft:tripwire_hook", "Sedated Charm of Escape", "minecraft:flint", "Heavy Shattering Charm"],
         ]:
 
             old_id, old_name, new_id, new_name = substitution
