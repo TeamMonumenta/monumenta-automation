@@ -74,14 +74,12 @@ def process_plugin_data(plugin_data):
             num_replacements += 1
 
     # Jade cosmetic updater
-    for cosmetic in plugin_data.cosmetics():
-        if "name" not in cosmetic:
-            continue
-        match cosmetic["name"]:
-            case "Prestigious Maul":
-                cosmetic["ability"] = "Sculptor's Maul"
-            case "Prestigious Winds":
-                cosmetic["ability"] = "Tempest's Call"
+    replace_cosmetics = False;
+    if replace_cosmetics:
+        for cosmetic in plugin_data.cosmetics():
+            if "name" not in cosmetic:
+                continue
+            # modify cosmetics here
 
     return num_replacements
 
