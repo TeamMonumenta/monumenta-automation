@@ -5,6 +5,7 @@ import traceback
 
 from lib_py3.common import eprint
 from lib_py3.common import get_item_name_from_nbt
+from lib_py3.common import to_plain_text
 from lib_py3.common import get_masterwork_level_from_nbt
 from lib_py3.item_replacement_rules import global_rules
 from lib_py3.item_replacement_substitutions import substitution_rules
@@ -57,6 +58,9 @@ class ItemReplacementManager():
         # Abort replacement if the item has no name (no valid replacement)
         if not item_meta['name']:
             return False
+
+        # Loot tables are keyed by plain name, so match on the plain form of the name (accented letters lose their accent)
+        item_meta['name'] = to_plain_text(item_meta['name'])
 
         # Get the correct replacement info; abort if none exists
         item_id = item_meta['id']
