@@ -116,8 +116,8 @@ channels:
 # server-status (public discord)
 status_channel: 579190910567317514
 
-# looking-for-group (public discord)
-event_alerts: 332798304423378944
+# boss-alerts (public discord)
+event_alerts: 1576338683295043776
 
 cpu_count: -1
 
