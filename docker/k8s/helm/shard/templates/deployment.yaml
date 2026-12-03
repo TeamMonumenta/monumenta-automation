@@ -173,6 +173,14 @@ spec:
           value: "http://exception-logger.{{ .Values.exceptLogIngestDomain | default .Values.namespace }}/ingest"
         - name: "EXCEPTLOG_SERVER_NAME"
           value: {{ .Values.name }}
+        # The exception tracker's shared ingest token (optional: without the secret the
+        # shard starts, and the tracker refuses its exceptions).
+        - name: "EXCEPTLOG_INGEST_TOKEN"
+          valueFrom:
+            secretKeyRef:
+              name: exception-logger-ingest
+              key: token
+              optional: true
 {{- if .Values.taskBotInstances }}
         # In-game bug reports (discord_bots/task_bot/plugin). Each instance's API is the
         # task bot's in-cluster service; its token is a service token kept in the

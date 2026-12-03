@@ -93,6 +93,12 @@ spec:
           value: "http://exception-logger.play/ingest"
         - name: "EXCEPTLOG_SERVER_NAME"
           value: velocity-17
+        - name: "EXCEPTLOG_INGEST_TOKEN"
+          valueFrom:
+            secretKeyRef:
+              name: exception-logger-ingest
+              key: token
+              optional: true
         - name: "ALLOW_PACKETS_PUBLICIZE_CONTENT"
           value: "true"
         - name: "PLAN_SERVER_ID"
