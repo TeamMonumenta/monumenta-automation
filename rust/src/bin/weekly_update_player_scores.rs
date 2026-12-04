@@ -79,8 +79,8 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
         "DPSAccess",
         "DMASAccess",
         "GodsporeAccess",
-        // "CovenAmpAccess", // hope springs eternal...
-        "CovenAmpAccessRing", // this one can go though
+        // "InstanceAmpedCoven", // hope springs eternal...
+        "InstanceAmpedCovenRing", // this one can go though
         "Marketbanned", // wrong scoreboard, correct is MarketBanned
         "DS1Access", // legacy sanctum i think? only use is `datapacks/valley/data/monumenta/functions/lobbies/instances_remaining` and `[...]/instances_remaining_continued_1`
     ]);
@@ -137,9 +137,9 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
     ]);
 
     // let other_score_replacements = HashMap::from([
-    //     ("CurrentPlot", "InstancePlayerplots"),
+    //     ("InstancePlayerplots", "InstancePlayerplots"),
     //     ("Guild", "InstanceGuildplots"),
-    //     ("CovenAmpAccess", "InstanceAmpedCoven"),
+    //     ("InstanceAmpedCoven", "InstanceAmpedCoven"),
     // ]);
     
     if let Some(scores) = &mut player.scores {
@@ -188,12 +188,12 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
         update_instance_scores(scores, days_since_epoch, "StartDateWillows", 28, &["InstanceWillows", "LootroomWillows"]);
         update_instance_scores(scores, days_since_epoch, "StartDateReverie", 28, &["InstanceReverie", "LootroomReverie"]);
 
-        update_instance_scores(scores, days_since_epoch, "D12StartDate", 28, &["D12Access", "D12Finished"]);
-        update_instance_scores(scores, days_since_epoch, "D13StartDate", 28, &["D13Access", "D13Finished"]);
-        update_instance_scores(scores, days_since_epoch, "DHFStartDate", 28, &["DHFAccess", "DHFChests"]);
-        update_instance_scores(scores, days_since_epoch, "DSKTStartDate", 14, &["DSKTAccess", "DSKTChests"]);
-        update_instance_scores(scores, days_since_epoch, "DIStartDate", 28, &["DIAccess", "DIFinished"]);
-        update_instance_scores(scores, days_since_epoch, "DWFStartDate", 28, &["DWFAccess", "DWFFinished"]);
+        update_instance_scores(scores, days_since_epoch, "StartDateBlue", 28, &["InstanceBlue", "LootroomBlue"]);
+        update_instance_scores(scores, days_since_epoch, "StartDateBrown", 28, &["InstanceBrown", "LootroomBrown"]);
+        update_instance_scores(scores, days_since_epoch, "StartDateHexfall", 28, &["InstanceHexfall", "DHFChests"]);
+        update_instance_scores(scores, days_since_epoch, "StartDateSKT", 14, &["InstanceSKT", "DSKTChests"]);
+        update_instance_scores(scores, days_since_epoch, "StartDateIndigo", 28, &["InstanceIndigo", "LootroomIndigo"]);
+        update_instance_scores(scores, days_since_epoch, "StartDateFortune", 28, &["InstanceFortune", "LootroomFortune"]);
 
         update_instance_scores(scores, days_since_epoch, "StartDateLime", 28, &["InstanceLime", "LootroomLime"]);
         update_instance_scores(scores, days_since_epoch, "StartDatePink", 28, &["InstancePink", "LootroomPink"]);
@@ -238,11 +238,11 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
         scores.remove("InstanceRush");
         // Ring scores
         scores.insert("DR3Access".to_string(), 0);
-        scores.insert("DGAccess".to_string(), 0);
+        scores.insert("InstanceGallery".to_string(), 0);
         scores.insert("DPSAccess".to_string(), 0);
         scores.insert("DMASAccess".to_string(), 0);
         scores.insert("GodsporeAccess".to_string(), 0);
-        scores.insert("DCZAccess".to_string(), 0);
+        scores.insert("InstanceZenith".to_string(), 0);
 
         fix_total_level(scores);
     }

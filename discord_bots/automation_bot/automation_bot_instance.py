@@ -190,17 +190,17 @@ class AutomationBotInstance(commands.Cog):
         self._all_commands = set(self._commands.keys())
 
         self._dungeons = {
-            "blue": "D12Access",
-            "brown": "D13Access",
+            "blue": "InstanceBlue",
+            "brown": "InstanceBrown",
             "corridors": "InstanceCorridors",
             "cyan": "InstanceCyan",
             "depths": "InstanceDepths",
             "forum": "InstanceForum",
-            "fortune": "DWFAccess",
-            "gallery": "DGAccess",
+            "fortune": "InstanceFortune",
+            "gallery": "InstanceGallery",
             "gray": "InstanceGray",
-            "hexfall": "DHFAccess",
-            "indigo": "DIAccess",
+            "hexfall": "InstanceHexfall",
+            "indigo": "InstanceIndigo",
             "labs": "InstanceLabs",
             "lightblue": "InstanceLightBlue",
             "lightgray": "InstanceLightGray",
@@ -214,13 +214,13 @@ class AutomationBotInstance(commands.Cog):
             "rush": "InstanceRush",
             "ruin": "DMASAccess",
             "shiftingcity": "InstanceShifting",
-            "skt": "DSKTAccess",
+            "skt": "InstanceSKT",
             "teal": "InstanceTeal",
             "tutorial": "InstanceTutorial",
             "white": "InstanceWhite",
             "willows": "InstanceWillows",
             "yellow": "InstanceYellow",
-            "zenith": "DCZAccess",
+            "zenith": "InstanceZenith",
         }
 
         self._status_messages = {
