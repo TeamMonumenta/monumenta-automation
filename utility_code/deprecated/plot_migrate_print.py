@@ -33,4 +33,4 @@ for plotkey in plots:
     for uuid in plot["members"]:
         name = plot["members"][uuid]
         print(f"./redis_set_offline_player_score 'redis://127.0.0.1/' play {name} Plot {world_id} 'Set Plot score'")
-        print(f"./redis_set_offline_player_score 'redis://127.0.0.1/' play {name} CurrentPlot {world_id} 'Set CurrentPlot score'")
+        print(f"./redis_set_offline_player_score 'redis://127.0.0.1/' play {name} InstancePlayerplots {world_id} 'Set InstancePlayerplots score'")
