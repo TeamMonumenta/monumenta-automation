@@ -4,10 +4,10 @@
 # pypy's ssl module links the system OpenSSL. The bookworm build works with Ubuntu 24.04's 3.0,
 # the trixie one needs 3.3.
 FROM pypy:3.11-7.3.23-slim-bookworm AS pypy
-FROM redis:7.4.6 AS redis
+FROM redis:7.4.12 AS redis
 
 # Builds wheels for both interpreters, so the final image needs no compiler
-FROM ubuntu:24.04 AS wheels
+FROM ubuntu:24.10 AS wheels
 ENV PIP_BREAK_SYSTEM_PACKAGES=true
 RUN apt-get update && \
 	apt-get install -y --no-install-recommends build-essential ca-certificates libyaml-dev python3-dev python3-pip && \
@@ -17,7 +17,7 @@ RUN --mount=type=bind,source=docker/automation-bot-requirements.txt,target=/requ
 	pip3 wheel --no-cache-dir -r /requirements.txt -w /wheels/cpython && \
 	/opt/pypy/bin/pypy3 -m pip wheel --no-cache-dir -r /requirements.txt -w /wheels/pypy
 
-FROM ubuntu:24.04
+FROM ubuntu:24.10
 
 # Check for mandatory build arguments
 ARG USERNAME
