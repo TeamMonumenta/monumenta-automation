@@ -45,5 +45,10 @@ jobs:
       env:
         USERNAME: monumenta
         TOKEN: ${{ secrets.MAVEN_TOKEN }}
+      # A tag like redis-sync/7.0.0 publishes only that directory's projects; the others are not at a tag
       run: |
-        ./gradlew publish
+        if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" == */* && -d "${GITHUB_REF_NAME%/*}" ]]; then
+          ./gradlew -p "${GITHUB_REF_NAME%/*}" publish
+        else
+          ./gradlew publish
+        fi
