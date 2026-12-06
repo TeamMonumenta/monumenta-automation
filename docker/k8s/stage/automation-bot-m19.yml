@@ -111,7 +111,10 @@ spec:
         - name: secret-config
           mountPath: /home/epic/.monumenta_bot
         resources:
+          # ~140 MiB most of the time, 2.6 GiB peak RSS during the test weekly update (10 days to 2026-12-26).
           requests:
             cpu: "0"
+            memory: 256Mi
           limits:
             cpu: "12"
+            memory: 8Gi

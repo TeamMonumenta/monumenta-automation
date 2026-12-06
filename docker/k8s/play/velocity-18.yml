@@ -129,13 +129,12 @@ spec:
         resources:
           # Hugepages: JAVA_MEM + JAVA_MEM/64 + JAVA_MEM/256 + JAVA_CODE_CACHE + 64
           #   = 1024 + 16 + 4 + 128 + 64 = 1236Mi, + 256Mi margin for the play proxies
-          # Memory: peak 1.9 GiB working set (10 days to 2026-12-05) with the 1G heap in normal memory,
-          # from -XX:+UseTransparentHugePages before this image; ~0.9 GiB without it.
+          # Memory: peak 384 MiB working set (2026-12-24 to 2026-12-26). All three proxies request the same.
           limits:
             cpu: "8"
             memory: 2Gi
             hugepages-2Mi: 1492Mi
           requests:
             cpu: "1"
-            memory: 1024Mi
+            memory: 896Mi
             hugepages-2Mi: 1492Mi
