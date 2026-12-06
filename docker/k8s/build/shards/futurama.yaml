@@ -160,19 +160,13 @@ spec:
         - name: nfs-scratch
           mountPath: /home/epic/5_SCRATCH
         resources:
+          # Hugepages: JAVA_MEM + JAVA_MEM/64 + JAVA_MEM/256 + JAVA_CODE_CACHE (default 400) + 64
+          #   = 3072 + 48 + 12 + 400 + 64 = 3596Mi. Not generated from the chart; keep in step.
+          # Memory: peak 3.9 GiB working set (10 days to 2026-12-05) with the 3G heap in normal memory,
+          # from -XX:+UseTransparentHugePages before this image; ~0.9 GiB without it.
           limits:
-            # Set this to 1Gi
-            # This is the hard limit for how much RAM a shard can allocate beyond what it needs for hugepages
-            # It should not need much/any...
-            # TEMP: Set to 4GB to avoid OOMkilling the copy_world on blue
-            memory: 4Gi
-            # Set this to JAVA_MEM + 192 + 64 per gigabyte of JAVA_MEM
-            # Tried making this 64 extra, low-memory shards still crash with this
-            hugepages-2Mi: 3456Mi
+            memory: 2Gi
+            hugepages-2Mi: 3596Mi
           requests:
-            # Set this to 64Mi
-            # The shard should not need non-hugepage RAM by default
-            memory: 64Mi
-            # Tried making this 64 extra, low-memory shards still crash with this
-            # Set this to JAVA_MEM + 192 + 64 per gigabyte of JAVA_MEM
-            hugepages-2Mi: 3456Mi
+            memory: 1024Mi
+            hugepages-2Mi: 3596Mi

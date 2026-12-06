@@ -68,6 +68,8 @@ spec:
         env:
         - name: "JAVA_MEM"
           value: "512M"
+        - name: "JAVA_CODE_CACHE"
+          value: "128M"
         - name: "JAVA_META_MEM"
           value: "128M"
         - name: "JAVA_JAR"
@@ -108,11 +110,15 @@ spec:
         - name: nfs-volume
           mountPath: /home/epic/build/m18
         resources:
+          # Hugepages: JAVA_MEM + JAVA_MEM/64 + JAVA_MEM/256 + JAVA_CODE_CACHE + 64
+          #   = 512 + 8 + 2 + 128 + 64 = 714Mi
+          # Memory: peak 966 MiB working set (10 days to 2026-12-05) with the 512M heap in normal memory,
+          # from -XX:+UseTransparentHugePages before this image; ~450 MiB without it.
           limits:
             cpu: "4"
-            memory: 2Gi
-            hugepages-2Mi: 1024Mi
+            memory: 1536Mi
+            hugepages-2Mi: 714Mi
           requests:
             cpu: "1"
-            memory: 64Mi
-            hugepages-2Mi: 1024Mi
+            memory: 512Mi
+            hugepages-2Mi: 714Mi
