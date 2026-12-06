@@ -41,6 +41,7 @@ from lib_py3.lockout import LockoutAPI
 from lib_py3.raffle import vote_raffle
 from lib_py3.lib_k8s import KubernetesManager
 from lib_py3.lib_sockets import SocketManager
+from lib_py3.shard_status import ShardStatusTracker
 from lib_py3.redis_scoreboard import RedisRBoard
 from minecraft.world import World
 
@@ -191,34 +192,34 @@ class AutomationBotInstance(commands.Cog):
         self._dungeons = {
             "blue": "D12Access",
             "brown": "D13Access",
-            "corridors": "DRAccess",
-            "cyan": "D10Access",
-            "depths": "DDAccess",
-            "forum": "DFFAccess",
+            "corridors": "InstanceCorridors",
+            "cyan": "InstanceCyan",
+            "depths": "InstanceDepths",
+            "forum": "InstanceForum",
             "fortune": "DWFAccess",
             "gallery": "DGAccess",
-            "gray": "D8Access",
+            "gray": "InstanceGray",
             "hexfall": "DHFAccess",
             "indigo": "DIAccess",
-            "labs": "D0Access",
-            "lightblue": "D4Access",
-            "lightgray": "D9Access",
-            "lime": "D6Access",
-            "magenta": "D3Access",
-            "orange": "D2Access",
-            "pink": "D7Access",
+            "labs": "InstanceLabs",
+            "lightblue": "InstanceLightBlue",
+            "lightgray": "InstanceLightGray",
+            "lime": "InstanceLime",
+            "magenta": "InstanceMagenta",
+            "orange": "InstanceOrange",
+            "pink": "InstancePink",
             "portal": "DPSAccess",
-            "purple": "D11Access",
-            "reverie": "DCAccess",
-            "rush": "DRDAccess",
+            "purple": "InstancePurple",
+            "reverie": "InstanceReverie",
+            "rush": "InstanceRush",
             "ruin": "DMASAccess",
-            "shiftingcity": "DRL2Access",
+            "shiftingcity": "InstanceShifting",
             "skt": "DSKTAccess",
-            "teal": "DTLAccess",
-            "tutorial": "DTAccess",
-            "white": "D1Access",
-            "willows": "DB1Access",
-            "yellow": "D5Access",
+            "teal": "InstanceTeal",
+            "tutorial": "InstanceTutorial",
+            "white": "InstanceWhite",
+            "willows": "InstanceWillows",
+            "yellow": "InstanceYellow",
             "zenith": "DCZAccess",
         }
 
@@ -253,6 +254,14 @@ class AutomationBotInstance(commands.Cog):
                     logging.info("Found status channel: %s", config.STATUS_CHANNEL)
                 except Exception:
                     logging.error("Cannot connect to status channel: %s", config.STATUS_CHANNEL)
+
+            self._event_alerts_channel = None
+            if config.EVENT_ALERTS_CHANNEL:
+                try:
+                    self._event_alerts_channel = self._bot.get_channel(config.EVENT_ALERTS_CHANNEL)
+                    logging.info("Found event alerts channel: %s", config.EVENT_ALERTS_CHANNEL)
+                except Exception:
+                    logging.error("Cannot connect to event alerts channel: %s", config.EVENT_ALERTS_CHANNEL)
 
             self._socket = None
             if config.RABBITMQ:
@@ -326,42 +335,50 @@ class AutomationBotInstance(commands.Cog):
                                     # Probably hard to fix though
                                     asyncio.run_coroutine_threadsafe(self.stage_data_request(self._stage_notify_channel, message["data"]), loop)
 
-                            if self._status_channel:
+                            if self._status_channel or self._event_alerts_channel:
                                 if message_channel == "monumenta.eventbroadcast.update":
                                     event_data = message.get("data", None)
                                     if event_data is None:
                                         return
 
                                     event_shard = event_data.get("shard", None)
-                                    event_name = event_data.get("eventName", None)
+                                    event_id = event_data.get("eventName", None)
                                     event_time_left = event_data.get("timeLeft", None)
 
                                     if not all([
                                             isinstance(event_shard, str),
-                                            isinstance(event_name, str),
+                                            isinstance(event_id, str),
                                             isinstance(event_time_left, int),
                                     ]):
                                         return
 
-                                    event_map = self._gameplay_events.get(event_name, {})
-                                    self._gameplay_events[event_name] = event_map
+                                    event_map = self._gameplay_events.get(event_id, None)
+                                    if event_map is None:
+                                        event_map = {}
+                                        self._gameplay_events[event_id] = event_map
 
                                     if event_time_left < 0:
                                         if event_shard in event_map:
                                             del event_map[event_shard]
                                         if len(event_map) == 0:
-                                            del self._gameplay_events[event_name]
+                                            del self._gameplay_events[event_id]
                                         return
 
                                     now = datetime.utcnow()
-                                    gameplay_event = event_map.get("event_shard", {
-                                        "shard": event_shard,
-                                        "event_name": event_name,
-                                    })
-                                    event_map[event_shard] = gameplay_event
+                                    gameplay_event = event_map.get(event_shard, None)
+                                    is_new_event = False
+                                    if gameplay_event is None:
+                                        is_new_event = True
+                                        gameplay_event = {
+                                            "shard": event_shard,
+                                            "event_id": event_id,
+                                        }
+                                        event_map[event_shard] = gameplay_event
                                     gameplay_event["last_update"] = now
                                     if event_time_left > 0:
                                         gameplay_event["ETA"] = now + timedelta(seconds=event_time_left)
+                                        if is_new_event:
+                                            asyncio.run_coroutine_threadsafe(self.handle_new_event(gameplay_event), loop)
                                     else:
                                         gameplay_event.pop("ETA", False)
                         except Exception:
@@ -374,7 +391,7 @@ class AutomationBotInstance(commands.Cog):
                             logger.warning(traceback.format_exc())
 
                     log_level = conf.get("log_level", 20)
-                    self._socket = SocketManager(conf["host"], conf["name"], durable=conf["durable"], callback=(socket_callback if conf["process_messages"] else None), log_level=log_level, track_heartbeats=(conf.get("track_heartbeats", False)))
+                    self._socket = SocketManager(conf["host"], conf["name"], durable=conf["durable"], callback=(socket_callback if conf["process_messages"] else None), log_level=log_level, track_heartbeats=(conf.get("track_heartbeats", False)), track_remote_players=(conf.get("track_heartbeats", False)))
 
                     # Add commands that require the sockets here!
                     self._commands["broadcastcommand"] = self.action_broadcastcommand
@@ -482,6 +499,7 @@ class AutomationBotInstance(commands.Cog):
             self._debug = False
             self._listening = Listening()
             self._k8s = KubernetesManager(config.K8S_NAMESPACE)
+            self._shard_status = ShardStatusTracker(self._k8s, self._persistence_path / 'shard_states', self._socket)
         except KeyError as e:
             sys.exit(f'Config missing key: {e}')
 
@@ -663,6 +681,24 @@ class AutomationBotInstance(commands.Cog):
                 file=fp
             )
 
+
+    def get_event_details(self, event_id):
+        """Gets details about an event (like bosses)"""
+        details_path = self._persistence_path / 'event_details' / f'{event_id}.json'
+        if not details_path.is_file():
+            return {
+                "display_name": '{event_id} (no event details file)'
+            }
+        try:
+            return json.loads(details_path.read_text(encoding='utf-8-sig'))
+        except Exception as ex:
+            logger.warning(f'Failed to load event details - {ex}:')
+            logger.warning(traceback.format_exc())
+            return {
+                "display_name": f'{event_id} (error loading event details)'
+            }
+
+
     async def status_tick(self):
         """Updates bot status message(s) if required and possible"""
 
@@ -734,6 +770,32 @@ class AutomationBotInstance(commands.Cog):
                 ),
                 file=fp
             )
+
+
+    async def handle_new_event(self, gameplay_event):
+        if self._event_alerts_channel is None:
+            return
+
+        shard = gameplay_event.get("shard", "UNKNOWN")
+        event_id = gameplay_event.get("event_id", "UNKNOWN")
+        eta = gameplay_event.get("ETA", None)
+        threshold = datetime.utcnow() + timedelta(minutes=2)
+        if eta is None or eta < threshold:
+            return
+
+        event_details = self.get_event_details(event_id)
+        display_name = event_details.get("display_name", f'{event_id} (no display name provided)')
+        role_id = event_details.get("role", None)
+
+        role_mention = ''
+        if role_id is not None:
+            role = self._event_alerts_channel.guild.get_role(role_id)
+            if role:
+                role_mention = f' {role.mention}'
+
+        formatted_message = f'{display_name} is starting on {shard} {get_discord_timestamp(eta, ":R")}{role_mention}'
+        await self._event_alerts_channel.send(formatted_message)
+
 
     async def host_rss_tick(self):
         if self._admin_channel is None:
@@ -1097,11 +1159,11 @@ class AutomationBotInstance(commands.Cog):
 
         return raffle_seed
 
-    async def send_tablist_event(self, event_name, time):
+    async def send_tablist_event(self, event_id, time):
         """Sends an event to display in the tab list"""
         event_data = {
             "shard": config.RABBITMQ["host"],
-            "eventName": event_name,
+            "eventName": event_id,
             "timeLeft": time,
             "status": "STARTING" if time > 0 else "IN_PROGRESS",
         }
@@ -1127,18 +1189,21 @@ class AutomationBotInstance(commands.Cog):
         expired_threshhold = now - timedelta(minutes=3)
 
         # Sorting also makes a copy of the collection, allowing entries to be removed
-        for event_name, event_map in sorted(self._gameplay_events.items()):
+        for event_id, event_map in sorted(self._gameplay_events.items()):
             for shard, gameplay_event in sorted(event_map.items()):
                 if gameplay_event["last_update"] < expired_threshhold:
                     event_map.pop(shard, None)
                     continue
 
+                event_details = self.get_event_details(event_id)
+                display_name = event_details.get("display_name", f'{event_id} (no display name provided)')
+
                 eta = gameplay_event.get("ETA", None)
                 if eta:
                     eta_timestamp = get_discord_timestamp(eta, ":R")
-                    msg.append(f'{event_name} is starting on {shard} {eta_timestamp}')
+                    msg.append(f'{display_name} is starting on {shard} {eta_timestamp}')
                 else:
-                    msg.append(f'{event_name} is in progress on {shard}')
+                    msg.append(f'{display_name} is in progress on {shard}')
 
         if not msg:
             msg.append("No events are currently in progress")
@@ -1327,93 +1392,15 @@ Examples:
 
         await self.display(ctx, msg)
 
-    async def _list_shards_states_internal(self):
-        """Common check for a shard's state for use in the summaries
-
-        Format is
-        {
-            "valley-2": {
-                "status": "starting",
-                "reaction": ":arrow_up:",
-                "reaction_order": 1,
-                "last_change": <integer unix timestamp in seconds>,
-            }
-        }
-        """
-        tz = timezone.utc
-        shard_states_path = self._persistence_path / 'shard_states'
-        shard_states_path.mkdir(mode=0o775, parents=True, exist_ok=True)
-
-        previous_states = {}
-        for shard_state_path in shard_states_path.iterdir():
-            name = shard_state_path.name
-            if not (shard_state_path.is_file() and name.endswith('.json')):
-                continue
-            name = name[:-5] # Remove .json
-            previous_shard_state = None
-            try:
-                previous_shard_state = json.loads(shard_state_path.read_text(encoding='utf-8-sig'))
-            except Exception:
-                continue
-            previous_states[name] = previous_shard_state
-
-        current_states = {}
-        shards = await self._k8s.list()
-        for name, state in shards.items():
-            prev_status = previous_states.get(name, {}).get('status', None)
-            status = 'error'
-            reaction = ':exclamation:'
-            reaction_order = 99
-            if state["replicas"] == 1 and state["available_replicas"] == 1:
-                status = 'started'
-                reaction = ':white_check_mark:'
-                reaction_order = 0
-            elif state["replicas"] == 1 and state["available_replicas"] == 0:
-                status = 'starting'
-                reaction = ':arrow_up:'
-                reaction_order = 1
-            elif state["replicas"] == 0 and "pod_name" in state:
-                status = 'stopping'
-                reaction = ':arrow_down:'
-                reaction_order = 2
-            elif state["replicas"] == 0 and "pod_name" not in state:
-                status = 'stopped'
-                reaction = ':x:'
-                reaction_order = 3
-
-            if status == prev_status:
-                current_states[name] = previous_states[name]
-            else:
-                current_state = {
-                    "status": status,
-                    "reaction": reaction,
-                    "reaction_order": reaction_order,
-                    "last_change": int(datetime.now(tz).timestamp()),
-                }
-                current_states[name] = current_state
-                shard_state_path = shard_states_path / f'{name}.json'
-                with open(shard_state_path, 'w', encoding='utf-8') as fp:
-                    print(
-                        json.dumps(
-                            current_state,
-                            ensure_ascii=False,
-                            indent=2,
-                            separators=(',', ': ')
-                        ),
-                        file=fp
-                    )
-
-        return current_states
-
     async def _get_list_shards_str_status(self):
         """Get a status message formatted string"""
-        shards = await self._list_shards_states_internal()
+        shards = await self._shard_status.snapshot()
 
         buckets = {}
         for name, state in shards.items():
-            reaction = state['reaction']
-            reaction_order = state['reaction_order']
-            last_change = (state['last_change'] // 60) * 60 # Round to the nearest minute
+            reaction = state.reaction
+            reaction_order = state.reaction_order
+            last_change = (state.last_change // 60) * 60 # Round to the nearest minute
 
             if reaction_order not in buckets:
                 buckets[reaction_order] = {
@@ -1440,12 +1427,12 @@ Examples:
 
     async def _get_list_shards_str_summary(self):
         """Get a `~list shard summary` formatted string"""
-        shards = await self._list_shards_states_internal()
+        shards = await self._shard_status.snapshot()
 
         buckets = {}
         for name, state in shards.items():
-            reaction = state['reaction']
-            reaction_order = state['reaction_order']
+            reaction = state.reaction
+            reaction_order = state.reaction_order
 
             if reaction_order not in buckets:
                 buckets[reaction_order] = {
@@ -1458,20 +1445,30 @@ Examples:
         if len(shards) <= 0:
             msg.append("No shards to list")
         for _, bucket in sorted(buckets.items()):
-            msg.append(f'{bucket["reaction"]}: ' + ', '.join(bucket["shards"]))
+            # Shard names only, separated by two spaces, so the list can be pasted into ~start/~stop
+            msg.append(f'{bucket["reaction"]}: ' + '  '.join(bucket["shards"]))
 
         return "\n".join(msg)
 
     async def _get_list_shards_str_long(self):
         """Get a `~list shard` formatted string"""
-        shards = await self._list_shards_states_internal()
+        shards = await self._shard_status.snapshot()
+
+        if not shards:
+            return "No shards to list"
+
+        # Table layout: the name and player count are in inline code (monospace, spaces preserved),
+        # padded to a consistent width so the columns line up
+        counts = {name: ('-' if state.player_count is None else str(state.player_count)) for name, state in shards.items()}
+        name_width = max(len(name) for name in shards)
+        count_width = max(len(count) for count in counts.values())
 
         msg = []
-
         for name, state in shards.items():
-            msg.append(f'{state["reaction"]} {name} since {get_discord_timestamp(state["last_change"], ":R")}')
-        if not msg:
-            msg.append("No shards to list")
+            msg.append(
+                f'{state.reaction} `{name:<{name_width}} {counts[name]:>{count_width}}` players'
+                f' since {get_discord_timestamp(state.last_change, ":R")}'
+            )
 
         return "\n".join(msg)
 
@@ -2375,7 +2372,7 @@ Must be run before starting the update on the play server
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley")
         await self.run(ctx, "cp -a /home/epic/project_epic/valley/Project_Epic-valley /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
         await self.run(ctx, "cp -a /home/epic/project_epic/valley/azacor /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/coalrrupted_sierhaven /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
+        await self.run(ctx, "cp -a /home/epic/project_epic/valley/koal /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
         await self.run(ctx, "cp -a /home/epic/project_epic/valley/sanctum /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
         await self.run(ctx, "cp -a /home/epic/project_epic/valley/snowspirit /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
         await self.run(ctx, "cp -a /home/epic/project_epic/valley/verdant /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
@@ -2834,7 +2831,9 @@ old coreprotect data will be removed at the 5 minute mark.
         # Stop velocity (I guess you could uh... run maintenance?)
         await self.broadcast_command('maintenance on', server_type="proxy")
         await asyncio.sleep(5)
-        # TODO: don't hardcode velocity instances here
+        # TODO: don't hardcode velocity instances here - label k8s deployments with their server type
+        # (minecraft/proxy) and select proxies by that label. Stopped shards send no heartbeats, so their
+        # type can't come from network relay.
         shards = await self._k8s.list()
         velocityShards = list(filter(lambda x: (x.startswith("velocity")), shards))
         await self.stop(ctx, velocityShards, owner=message)

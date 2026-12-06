@@ -1,3 +1,7 @@
 utility_code/REPAIR
 .git
 rust/target
+**/.venv
+**/__pycache__
+**/.pytest_cache
+discord_bots/task_bot/plugin/integration-test/.cache

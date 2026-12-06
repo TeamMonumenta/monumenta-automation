@@ -1,0 +1,30 @@
+name: Automation bot image
+
+# Builds the image without pushing it. The build itself checks that every package imports
+# and the code compiles under both python3 and pypy3 (docker/automation-bot-check.py).
+on:
+  pull_request:
+    paths:
+      - "docker/automation-bot.Dockerfile"
+      - "docker/automation-bot-requirements.txt"
+      - "docker/automation-bot-check.py"
+      - ".dockerignore"
+      - ".github/workflows/automation-bot-image.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      # The Rust tools are built outside the image and only copied in; the check doesn't need them
+      - name: Build
+        run: |
+          mkdir -p rust/bin
+          docker build . --file docker/automation-bot.Dockerfile --build-arg USERNAME=epic --build-arg UID=1000 --build-arg GID=1000

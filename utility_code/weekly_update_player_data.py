@@ -73,6 +73,14 @@ def process_plugin_data(plugin_data):
         if item_replace_manager.replace_item(item, debug_path=item.get_path_str()):
             num_replacements += 1
 
+    # Jade cosmetic updater
+    replace_cosmetics = False
+    if replace_cosmetics:
+        for cosmetic in plugin_data.cosmetics():
+            if "name" not in cosmetic:
+                continue
+            # modify cosmetics here
+
     return num_replacements
 
 

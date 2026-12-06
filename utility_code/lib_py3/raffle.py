@@ -33,7 +33,7 @@ def vote_raffle(seed, redis_host, log_path, dry_run=False):
     total_votes_this_week = 0
     total_raffle_entries = 0
 
-    r = redis.StrictRedis(host=redis_host, port=6379, charset="utf-8", decode_responses=True)
+    r = redis.StrictRedis(host=redis_host, port=6379, encoding="utf-8", decode_responses=True)
 
     cur = None
     while cur is None or cur != 0:
