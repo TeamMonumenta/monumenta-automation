@@ -96,6 +96,8 @@ spec:
       labels:
         app: {{ .Values.name }}
     spec:
+      # See docker/k8s/priority-classes.yml.
+      priorityClassName: {{ .Values.priorityClassName }}
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:

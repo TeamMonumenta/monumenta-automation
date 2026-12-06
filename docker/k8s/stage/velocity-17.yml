@@ -43,6 +43,7 @@ spec:
       labels:
         app: velocity-17
     spec:
+      priorityClassName: monumenta-stage
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -118,8 +119,10 @@ spec:
           # Memory: peak 985 MiB working set (10 days to 2026-12-05) with the 512M heap in normal memory,
           # from -XX:+UseTransparentHugePages before this image; ~470 MiB without it.
           limits:
+            cpu: "4"
             memory: 1536Mi
             hugepages-2Mi: 714Mi
           requests:
+            cpu: 250m
             memory: 512Mi
             hugepages-2Mi: 714Mi
