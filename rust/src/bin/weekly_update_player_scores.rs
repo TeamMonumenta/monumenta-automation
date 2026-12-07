@@ -79,8 +79,6 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
         "DPSAccess",
         "DMASAccess",
         "GodsporeAccess",
-        // "InstanceAmpedCoven", // hope springs eternal...
-        "InstanceAmpedCovenRing", // this one can go though
         "Marketbanned", // wrong scoreboard, correct is MarketBanned
         "DS1Access", // legacy sanctum i think? only use is `datapacks/valley/data/monumenta/functions/lobbies/instances_remaining` and `[...]/instances_remaining_continued_1`
     ]);
@@ -120,14 +118,14 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
         ("Rush", "RD"),
         ("Depths", "D"), // it's D and not DD, so it ends up as DDAccess
 
-        // ("Blue", "12"),
-        // ("Brown", "13"),
-        // ("Indigo", "I"),
-        // ("SKT", "SKT"), // lol
-        // ("Gallery", "G"),
-        // ("Zenith", "CZ"),
-        // ("Hexfall", "HF"),
-        // ("Fortune", "WF"),
+        ("Blue", "12"),
+        ("Brown", "13"),
+        ("Indigo", "I"),
+        ("SKT", "SKT"), // lol
+        ("Gallery", "G"),
+        ("Zenith", "CZ"),
+        ("Hexfall", "HF"),
+        ("Fortune", "WF"),
     ]);
     
     let dungeon_codes_startdate = HashMap::from([
@@ -136,11 +134,10 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
         ("Shifting", "CS"),
     ]);
 
-    // let other_score_replacements = HashMap::from([
-    //     ("InstancePlayerplots", "InstancePlayerplots"),
-    //     ("Guild", "InstanceGuildplots"),
-    //     ("InstanceAmpedCoven", "InstanceAmpedCoven"),
-    // ]);
+    let other_score_replacements = HashMap::from([
+        ("CurrentPlot", "InstancePlayerplots"),
+        ("Guild", "InstanceGuildplots"),
+    ]);
     
     if let Some(scores) = &mut player.scores {
         for objective in scores_to_remove {
@@ -168,13 +165,12 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
             }
         }
 
-        // for (old_objective, new_objective) in other_score_replacements {
-        //     println!("{} -> {}", old_objective, new_objective);
-        //     let score = scores.remove(old_objective);
-        //     if let Some(score) = score {
-        //         scores.insert(new_objective.parse().unwrap(), score);
-        //     }
-        // }
+        for (old_objective, new_objective) in other_score_replacements {
+            let score = scores.remove(old_objective);
+            if let Some(score) = score {
+                scores.insert(new_objective.parse().unwrap(), score);
+            }
+        }
 
         /* Reset dungeon scores if their StartDate is more than old enough for them to expire */
         update_instance_scores(scores, days_since_epoch, "StartDateTutorial", 14, &["InstanceTutorial"]);
@@ -188,13 +184,6 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
         update_instance_scores(scores, days_since_epoch, "StartDateWillows", 28, &["InstanceWillows", "LootroomWillows"]);
         update_instance_scores(scores, days_since_epoch, "StartDateReverie", 28, &["InstanceReverie", "LootroomReverie"]);
 
-        update_instance_scores(scores, days_since_epoch, "StartDateBlue", 28, &["InstanceBlue", "LootroomBlue"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateBrown", 28, &["InstanceBrown", "LootroomBrown"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateHexfall", 28, &["InstanceHexfall", "DHFChests"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateSKT", 14, &["InstanceSKT", "DSKTChests"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateIndigo", 28, &["InstanceIndigo", "LootroomIndigo"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateFortune", 28, &["InstanceFortune", "LootroomFortune"]);
-
         update_instance_scores(scores, days_since_epoch, "StartDateLime", 28, &["InstanceLime", "LootroomLime"]);
         update_instance_scores(scores, days_since_epoch, "StartDatePink", 28, &["InstancePink", "LootroomPink"]);
         update_instance_scores(scores, days_since_epoch, "StartDateGray", 28, &["InstanceGray", "LootroomGray"]);
@@ -205,12 +194,12 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
         update_instance_scores(scores, days_since_epoch, "StartDateShifting", 28, &["InstanceShifting", "LootroomShifting"]);
         update_instance_scores(scores, days_since_epoch, "StartDateForum", 28, &["InstanceForum", "LootroomForum"]);
 
-        // update_instance_scores(scores, days_since_epoch, "StartDateSKT", 14, &["InstanceSKT", "LootroomSKT"]);
-        // update_instance_scores(scores, days_since_epoch, "StartDateBlue", 28, &["InstanceBlue", "LootroomBlue"]);
-        // update_instance_scores(scores, days_since_epoch, "StartDateBrown", 28, &["InstanceBrown", "LootroomBrown"]);
-        // update_instance_scores(scores, days_since_epoch, "StartDateHexfall", 28, &["InstanceHexfall", "LootroomHexfall"]);
-        // update_instance_scores(scores, days_since_epoch, "StartDateIndigo", 28, &["InstanceIndigo", "LootroomIndigo"]);
-        // update_instance_scores(scores, days_since_epoch, "StartDateFortune", 28, &["InstanceFortune", "LootroomFortune"]);
+        update_instance_scores(scores, days_since_epoch, "StartDateSKT", 14, &["InstanceSKT", "LootroomSKT"]);
+        update_instance_scores(scores, days_since_epoch, "StartDateBlue", 28, &["InstanceBlue", "LootroomBlue"]);
+        update_instance_scores(scores, days_since_epoch, "StartDateBrown", 28, &["InstanceBrown", "LootroomBrown"]);
+        update_instance_scores(scores, days_since_epoch, "StartDateHexfall", 28, &["InstanceHexfall", "LootroomHexfall"]);
+        update_instance_scores(scores, days_since_epoch, "StartDateIndigo", 28, &["InstanceIndigo", "LootroomIndigo"]);
+        update_instance_scores(scores, days_since_epoch, "StartDateFortune", 28, &["InstanceFortune", "LootroomFortune"]);
 
         /* DelveDungeon score also resets as if it was a dungeon score */
         update_instance_scores(scores, days_since_epoch, "DelveStartDate", 28, &["DelveDungeon"]);
@@ -237,12 +226,11 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
         scores.remove("InstanceRemorse");
         scores.remove("InstanceRush");
         // Ring scores
-        scores.insert("DR3Access".to_string(), 0);
-        scores.insert("InstanceGallery".to_string(), 0);
-        scores.insert("DPSAccess".to_string(), 0);
-        scores.insert("DMASAccess".to_string(), 0);
-        scores.insert("GodsporeAccess".to_string(), 0);
-        scores.insert("InstanceZenith".to_string(), 0);
+        scores.remove("DR3Access");
+        scores.remove("InstanceGallery");
+        scores.remove("InstancePortal");
+        scores.remove("InstanceRuin");
+        scores.remove("InstanceZenith");
 
         fix_total_level(scores);
     }
