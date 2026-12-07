@@ -68,6 +68,10 @@ Other differences, all deliberate:
 - Priorities and complexities are the same for both instances (`taskbot/vocab.py`), so
   suggestions can be Critical too. Labels still differ and change with `addlabel`.
 - A new entry's description needs 5 words of its own; labels typed before it don't count.
+- Labels for a new entry go first after a `#` (`~bug add #quest,boss ...`). Without the `#`
+  every word is description, so "I think..." no longer loses its "I" to the `item` label. `#123`
+  and `##` headings are text, and `#` is also accepted where labels are given on their own
+  (`edit N label`, `search`, the slash command).
 - Close reasons are limited to 1000 characters, text can't contain control characters, and
   `unfix` on an open entry says it isn't closed instead of marking it changed.
 

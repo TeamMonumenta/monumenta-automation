@@ -7,7 +7,7 @@ DESC = "the quest npc refuses to talk to me"
 
 async def _setup(h: Harness) -> None:
     for i in range(4):
-        await h.add(ALICE, f"quest item {i} " + DESC)
+        await h.add(ALICE, f"#quest item {i} " + DESC)
 
 
 async def test_walk_and_act(h: Harness) -> None:
@@ -28,6 +28,15 @@ async def test_walk_and_act(h: Harness) -> None:
     assert replies[0].startswith("~~`#3 ")
     await h.say(TEAM, "next")
     assert (await h.say(TEAM, "dupe 1"))[-1] == "Bug #4 closed as a duplicate of #1"
+    assert await h.say(TEAM, "stop") == ["Iteration aborted"]
+    assert h.handler.sessions == []
+
+
+async def test_a_new_session_replaces_the_old(h: Harness) -> None:
+    await _setup(h)
+    await h.say(TEAM, "~bug isearch quest")
+    await h.say(TEAM, "~bug isearch quest")
+    assert len(h.handler.sessions) == 1
     assert await h.say(TEAM, "stop") == ["Iteration aborted"]
     assert h.handler.sessions == []
 

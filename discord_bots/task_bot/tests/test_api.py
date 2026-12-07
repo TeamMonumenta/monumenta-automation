@@ -142,7 +142,7 @@ async def test_list_by_close_reason_and_idle(api: Api) -> None:
 
 
 async def test_privileges_match_discord(api: Api) -> None:
-    await api.h.add(ALICE, "quest " + DESC)
+    await api.h.add(ALICE, "#quest " + DESC)
     status, body = await api.call("PATCH", "/api/entries/1", user=TEAM,
                                   json={"priority": "high", "complexity": "hard", "labels": "boss,mob"})
     assert status == 200 and body["priority"] == "High" and body["labels"] == ["boss", "mob"]
@@ -186,8 +186,8 @@ async def test_dupe_redact_and_events(api: Api) -> None:
 
 
 async def test_stats_and_closers(api: Api) -> None:
-    await api.h.add(ALICE, "quest " + DESC)
-    await api.h.add(ALICE, "quest " + DESC)
+    await api.h.add(ALICE, "#quest " + DESC)
+    await api.h.add(ALICE, "#quest " + DESC)
     await api.call("POST", "/api/entries", json={"description": DESC})
     await api.call("POST", "/api/entries/1/fix", user=TEAM)
     await api.call("POST", "/api/entries/2/fix", user=LEAD)

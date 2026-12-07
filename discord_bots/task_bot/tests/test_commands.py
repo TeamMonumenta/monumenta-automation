@@ -16,7 +16,7 @@ DESC = "the quest npc refuses to talk to me"
 
 
 async def test_add_with_label_and_image(h: Harness) -> None:
-    replies = await h.say(ALICE, f"~bug add quest {DESC}", ["https://cdn.discordapp.com/attachments/1/2/a.png"])
+    replies = await h.say(ALICE, f"~bug add #quest {DESC}", ["https://cdn.discordapp.com/attachments/1/2/a.png"])
     assert replies == ["#1 created successfully"]
     e = h.store.get(1)
     assert e is not None
@@ -29,33 +29,54 @@ async def test_add_with_label_and_image(h: Harness) -> None:
 
 @pytest.mark.parametrize("typed,labels,description", [
     ("zzz " + DESC, ["misc"], "zzz " + DESC),           # no label: misc, and all of it is text
-    ("qu,PLUG " + DESC, ["quest", "plugin"], DESC),     # prefixes, any case, several
-    ("quest,nope " + DESC, None, None),                 # one unknown: refused
+    ("#qu,PLUG " + DESC, ["quest", "plugin"], DESC),    # prefixes, any case, several
+    ("#quest,nope " + DESC, None, None),                # one unknown: refused
+    ("#nope " + DESC, None, None),                      # a mistyped label is refused, not taken as text
+    ("# " + DESC, ["misc"], "# " + DESC),               # a bare # is a heading, so text
+    ("quest " + DESC, ["misc"], "quest " + DESC),       # a label's name without # is text
+    ("I think " + DESC, ["misc"], "I think " + DESC),   # so is a word a label starts with
+    ("#123 " + DESC, ["misc"], "#123 " + DESC),         # a reference to another entry is text
+    ("## " + DESC, ["misc"], "## " + DESC),             # so is a heading
+    ("#123, " + DESC, ["misc"], "#123, " + DESC),       # and a reference with punctuation after it
+    ("#quest,#boss " + DESC, ["quest", "boss"], DESC),  # a # on each label
+    ("#quest, " + DESC, ["quest"], DESC),               # a trailing comma
+    ("#quest,quest " + DESC, ["quest"], DESC),          # a label twice is once
+    ("#, " + DESC, None, None),                         # # with no labels at all: refused
 ])
 async def test_add_labels(h: Harness, typed: str, labels: Optional[list[str]], description: Optional[str]) -> None:
     replies = await h.say(ALICE, "~bug add " + typed)
     e = h.store.get(1)
     if labels is None:
-        assert replies[0].startswith("Labels must be one of: [boss,class,") and e is None
+        assert "Labels must be one of: [boss,class," in replies[0] and e is None
     else:
         assert e is not None and e.labels == labels and e.description == description
+
+
+async def test_add_without_a_hash_tips_at_labels(h: Harness) -> None:
+    assert await h.say(ALICE, "~bug add quest " + DESC) == \
+        ["#1 created successfully (labels go after a #, like `#quest`)"]
+    assert await h.say(ALICE, "~bug add #nope " + DESC) == [
+        "`nope` doesn't match a label. Labels must be one of: [boss,class,item,mob,quest,advancement,build,plugin,misc,cmd]\n"
+        "Labels go first, after a #: `~bug add #quest,boss <description>`"]
+    assert (await h.say(ALICE, "~bug add #quest,Nope,zz " + DESC))[0].startswith(
+        "`Nope`, `zz` don't match any label. Labels must be one of: [")
 
 
 async def test_add_validation_messages(h: Harness) -> None:
     assert (await h.say(ALICE, "~bug add"))[0].startswith("How to submit a bug:")
     assert await h.say(ALICE, "~bug add too few words here") == ["Description must contain at least 5 words"]
     # The labels don't count as words of the description
-    assert await h.say(ALICE, "~bug add quest one two three four") == \
+    assert await h.say(ALICE, "~bug add #quest one two three four") == \
         ["Description must contain at least 5 words"]
-    assert await h.say(ALICE, "~bug add quest") == ["Description must contain at least 5 words"]
+    assert await h.say(ALICE, "~bug add #quest") == ["Description must contain at least 5 words"]
     assert await h.say(ALICE, "~bug add hey @everyone look at this bug") == \
         ["Please do not include pings in your bug"]
-    replies = await h.say(ALICE, "~bug add quest " + "word " * 400)
+    replies = await h.say(ALICE, "~bug add #quest " + "word " * 400)
     assert replies[0].startswith("Please limit your bug to 1600 characters")
 
 
 async def test_report_alias_and_prefix_rules(h: Harness) -> None:
-    assert await h.say(ALICE, "~bug report quest " + DESC) == ["#1 created successfully"]
+    assert await h.say(ALICE, "~bug report #quest " + DESC) == ["#1 created successfully"]
     # Prefix shorter than 4 characters gets usage, unrelated text is ignored
     assert (await h.say(ALICE, "~bu get 1"))[0].startswith("\n**Commands everyone can use:**")
     assert await h.say(ALICE, "hello there") == []
@@ -83,7 +104,7 @@ async def test_usage_depends_on_privilege(h: Harness) -> None:
 
 
 async def test_get_renders_old_format(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     h.store.set_reactions(1, [])
     replies = await h.say(BOB, "~bug get 1")
     assert replies == [f"`#1 [quest - N/A] Alice` :white_circle:\n{DESC}"]
@@ -93,7 +114,7 @@ async def test_get_renders_old_format(h: Harness) -> None:
 
 
 async def test_edit_permissions_and_notification_rules(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     # Another player can't edit
     assert await h.say(BOB, "~bug edit 1 description new text here") == \
         ["You do not have permission to edit description for entry #1"]
@@ -112,15 +133,19 @@ async def test_edit_permissions_and_notification_rules(h: Harness) -> None:
     await h.say(TEAM, "~bug edit 1 label boss,mob")
     e = h.store.get(1)
     assert e is not None and e.labels == ["boss", "mob"] and not e.pending_notification
+    assert (await h.say(TEAM, "~bug edit 1 label quest,nope"))[0].startswith("`nope` doesn't match a label.")
+    await h.say(TEAM, "~bug edit 1 label #quest")
+    e = h.store.get(1)
+    assert e is not None and e.labels == ["quest"]
     await h.say(TEAM, "~bug edit 1 complexity mod")
     e = h.store.get(1)
     assert e is not None and e.complexity == "moderate"
     kinds = [ev.kind for ev in h.store.events_for(1)]
-    assert kinds == ["created", "description", "priority", "labels", "complexity"]
+    assert kinds == ["created", "description", "priority", "labels", "labels", "complexity"]
 
 
 async def test_edits_that_change_nothing_are_not_recorded(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     h.store.clear_dirty(1)
     for command in ("label quest", "priority n/a", "complexity unknown", f"description  {DESC} "):
         replies = await h.say(TEAM, f"~bug edit 1 {command}")
@@ -131,7 +156,7 @@ async def test_edits_that_change_nothing_are_not_recorded(h: Harness) -> None:
 
 
 async def test_edit_errors(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     assert (await h.say(TEAM, "~bug edit 1 priority"))[0].startswith("\n__Available Priorities:__")
     assert await h.say(TEAM, "~bug edit 1 priority bogus") == \
         ["Priority must be one of: [N/A,Critical,High,Medium,Low,Zero]"]
@@ -144,7 +169,7 @@ async def test_edit_errors(h: Harness) -> None:
 
 
 async def test_append(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     replies = await h.say(ALICE, "~bug append 1 also on tuesdays")
     assert replies[-1] == "Bug #1 edited"
     e = h.store.get(1)
@@ -153,8 +178,14 @@ async def test_append(h: Harness) -> None:
     assert await h.say(ALICE, "~bug append 1 hi @here") == ["Please do not include pings in your bug"]
 
 
+async def test_closing_keeps_the_whole_entry_struck_through(h: Harness) -> None:
+    await h.add(ALICE, "#quest the ~~old~~ lever in the tower does nothing")
+    replies = await h.say(TEAM, "~bug fix 1")
+    assert replies[0].count("~~") == 2 and "the old lever" in replies[0]
+
+
 async def test_fix_reject_unfix(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     await h.say(TEAM, "~bug assign 1")
     replies = await h.say(TEAM, "~bug fix 1")
     assert replies[-1] == "Bug #1 marked as fixed"
@@ -182,8 +213,8 @@ async def test_fix_reject_unfix(h: Harness) -> None:
 
 
 async def test_dupe(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
-    await h.add(BOB, "quest " + DESC + " again")
+    await h.add(ALICE, "#quest " + DESC)
+    await h.add(BOB, "#quest " + DESC + " again")
     replies = await h.say(HELPER, "~bug dupe 2 #1 same thing")
     assert replies[-1] == "Bug #2 closed as a duplicate of #1"
     e = h.store.get(2)
@@ -221,8 +252,8 @@ async def test_dupe(h: Harness) -> None:
 ])
 async def test_fix_and_reject_reasons_that_say_duplicate(h: Harness, command: str, resolution: str,
                                                         original: Optional[int], reply: str) -> None:
-    await h.add(ALICE, "quest " + DESC)
-    await h.add(BOB, "quest " + DESC + " again")
+    await h.add(ALICE, "#quest " + DESC)
+    await h.add(BOB, "#quest " + DESC + " again")
     assert (await h.say(TEAM, command))[-1] == reply
     e = h.store.get(2)
     assert e is not None and e.resolution == resolution and e.duplicate_of == original
@@ -231,7 +262,7 @@ async def test_fix_and_reject_reasons_that_say_duplicate(h: Harness, command: st
 
 async def test_original_lists_its_duplicates(h: Harness) -> None:
     for _ in range(4):
-        await h.add(ALICE, "quest " + DESC)
+        await h.add(ALICE, "#quest " + DESC)
     h.store.clear_dirty(1)
     await h.say(HELPER, "~bug dupe 3 1")
     await h.say(HELPER, "~bug dupe 2 1")
@@ -264,7 +295,7 @@ def test_duplicates_line_only_where_it_fits(h: Harness) -> None:
 
 
 async def test_redact_hides_from_everyone_but_the_team(h: Harness) -> None:
-    await h.add(ALICE, "quest secret exploit steps are here", ["https://cdn.discordapp.com/attachments/1/2/a.png"])
+    await h.add(ALICE, "#quest secret exploit steps are here", ["https://cdn.discordapp.com/attachments/1/2/a.png"])
     await h.say(ALICE, "~bug append 1 more secret details")
     await h.say(TEAM, "~bug reject 1 this reveals the secret")
     assert await h.say(BOB, "~bug redact 1") == ["You do not have permission to use this command"]
@@ -291,15 +322,15 @@ async def test_redact_hides_from_everyone_but_the_team(h: Harness) -> None:
         h.service.redacted_content(helper, e)
 
     # An open entry stays open, as before
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     await h.say(TEAM, "~bug redact 2")
     e = h.store.get(2)
     assert e is not None and not e.is_closed and e.redacted
 
 
 async def test_purge(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     await h.say(TEAM, "~bug dupe 2 1")
     message_id = h.store.get(1).message_id  # type: ignore[union-attr]
     assert await h.say(TEAM, "~bug purge 1 confirm") == ["You do not have permission to use this command"]
@@ -312,13 +343,13 @@ async def test_purge(h: Harness) -> None:
     dup = h.store.get(2)
     assert dup is not None and dup.duplicate_of is None
     assert await h.say(BOB, "~bug get 1") == ["Bug #1 not found!"]
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     assert h.store.get(3) is not None   # numbers are never reused
 
 
 async def test_search_grammar(h: Harness) -> None:
     for i in range(12):
-        await h.add(ALICE, f"quest number {i} " + DESC)
+        await h.add(ALICE, f"#quest number {i} " + DESC)
     await h.say(TEAM, "~bug edit 3 priority high")
     await h.say(TEAM, "~bug edit 4 priority zero")
     await h.say(TEAM, "~bug edit 5 complexity hard")
@@ -330,6 +361,8 @@ async def test_search_grammar(h: Harness) -> None:
     assert replies[-1] == "1 bugs found matching labels=quest priorities=N/A,Critical,High,Medium,Low complexities=hard"
     replies = await h.say(BOB, "~bug search zero")
     assert replies[-1].startswith("1 bugs found") and "#4" in replies[0]
+    replies = await h.say(BOB, "~bug search #quest hard 5")
+    assert replies[-1] == "1 bugs found matching labels=quest priorities=N/A,Critical,High,Medium,Low complexities=hard"
     assert await h.say(BOB, "~bug search wat") == ["No priority, label, complexity, or 'assigned' matching 'wat'"]
     assert await h.say(BOB, "~bug search 5") == ["Must specify something to search for"]
     # Search results include links
@@ -338,13 +371,19 @@ async def test_search_grammar(h: Harness) -> None:
 
 
 async def test_dsearch_and_asearch(h: Harness) -> None:
-    await h.add(ALICE, "quest the Ücase thing breaks here sometimes")
-    await h.add(BOB, "quest another unrelated report goes here")
+    await h.add(ALICE, "#quest the Ücase thing breaks here sometimes")
+    await h.add(BOB, "#quest another unrelated report goes here")
     await h.say(TEAM, "~bug fix 2")
     replies = await h.say(BOB, "~bug dsearch ücase,BREAKS")
-    assert replies[0] == "1 bugs found matching ücase,BREAKS"
+    assert replies[0] == "1 bugs found matching ücase BREAKS"
     replies = await h.say(BOB, "~bug dsearch here 1")
-    assert replies[0] == "1 bugs found matching here 1"
+    assert replies[0] == "1 bugs found matching here"
+    # A number on its own is a word to find, not a limit; first or last next to words, the limit
+    await h.add(TEAM, "#quest the door at 18730 does not open")
+    replies = await h.say(BOB, "~bug dsearch 18730")
+    assert replies[0] == "1 bugs found matching 18730" and "#3" in replies[1]
+    assert (await h.say(BOB, "~bug dsearch 1 here"))[0] == "1 bugs found matching here"
+    assert (await h.say(BOB, "~bug dsearch here \u00b2"))[0] == "0 bugs found matching here \u00b2"
     replies = await h.say(ALICE, "~bug asearch")
     assert replies[-1] == "1 open bugs of 1 total from author Alice in Guild"
     replies = await h.say(ALICE, "~bug asearch bobb")
@@ -353,7 +392,7 @@ async def test_dsearch_and_asearch(h: Harness) -> None:
 
 async def test_rsearch_reads_reaction_table(h: Harness) -> None:
     for _ in range(3):
-        await h.add(ALICE, "quest " + DESC)
+        await h.add(ALICE, "#quest " + DESC)
     h.store.set_reactions(1, [Reaction("👍", 2)])
     h.store.adjust_reaction(2, "👍", 1)
     for _ in range(4):
@@ -365,9 +404,9 @@ async def test_rsearch_reads_reaction_table(h: Harness) -> None:
 
 
 async def test_stats_and_astats(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
-    await h.add(ALICE, "quest " + DESC)
-    await h.add(BOB, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
+    await h.add(BOB, "#quest " + DESC)
     await h.say(TEAM, "~bug edit 1 priority high")
     await h.say(TEAM, "~bug fix 3")
     stats = (await h.say(BOB, "~bug stats"))[0]
@@ -380,9 +419,9 @@ async def test_stats_and_astats(h: Harness) -> None:
 
 
 async def test_cstats(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
-    await h.add(ALICE, "quest " + DESC)
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     await h.say(TEAM, "~bug fix 1")
     await h.say(TEAM, "~bug reject 2 not a bug")
     await h.say(ALICE, "~bug reject 3 my mistake")
@@ -413,8 +452,8 @@ def test_cstats_splits_into_whole_code_blocks() -> None:
 
 
 async def test_labels_add_and_remove(h: Harness) -> None:
-    await h.add(ALICE, "quest,boss " + DESC)
-    await h.add(ALICE, "boss " + DESC)
+    await h.add(ALICE, "#quest,boss " + DESC)
+    await h.add(ALICE, "#boss " + DESC)
     assert await h.say(TEAM, "~bug addlabel gui") == ["You do not have permission to use this command"]
     assert await h.say(LEAD, "~bug addlabel gui") == ["Label gui added successfully"]
     assert (await h.say(LEAD, "~bug dellabel misc"))[0].startswith("misc can't be removed")
@@ -431,7 +470,7 @@ async def test_labels_add_and_remove(h: Harness) -> None:
 
 
 async def test_assignment(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     assert await h.say(ALICE, "~bug assign 1") == ["You do not have permission to use this command"]
     replies = await h.say(TEAM, "~bug assign 1")
     assert replies[-1] == "Bug #1 assigned to Team Nick"
@@ -452,8 +491,8 @@ async def test_assignment(h: Harness) -> None:
 
 
 async def test_notifications(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
-    await h.add(BOB, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
+    await h.add(BOB, "#quest " + DESC)
     await h.say(BOB, "~bug notify off")
     await h.say(TEAM, "~bug fix 1")
     await h.say(TEAM, "~bug fix 2")
@@ -469,8 +508,8 @@ async def test_notifications(h: Harness) -> None:
 
 
 async def test_prune(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     await h.say(TEAM, "~bug fix 1")
     replies = await h.say(LEAD, "~bug prune")
     assert replies[0] == "Prune started, this will take some time..."
@@ -481,7 +520,7 @@ async def test_prune(h: Harness) -> None:
 
 
 async def test_history(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     await h.say(TEAM, "~bug edit 1 priority high")
     await h.say(TEAM, "~bug fix 1 done")
     assert await h.say(HELPER, "~bug history 1") == ["You do not have permission to use this command"]
@@ -494,7 +533,7 @@ async def test_history(h: Harness) -> None:
 async def test_history_of_imported_events(h: Harness) -> None:
     """The cutover wrote `legacy` events with estimated or unknown times and `backfill`
     events from the old feed channel with exact ones; production still has them."""
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     h.store.add_event(1, "created", at=1_500_000_000, actor_id=ALICE, source="legacy")
     h.store.add_event(1, "priority", at=1_550_000_000, actor_id=TEAM, source="backfill", old="N/A", new="High")
     h.store.add_event(1, "closed", at=1_600_000_000, actor_id=None, source="legacy", new="fixed", reason="Fixed")
@@ -510,14 +549,14 @@ async def test_history_of_imported_events(h: Harness) -> None:
 
 async def test_roulette(h: Harness) -> None:
     assert await h.say(BOB, "~bug roulette") == ["No bugs found matching those search terms"]
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     replies = await h.say(BOB, "~bug roulette quest")
     assert replies[0].startswith("`#1 [quest")
 
 
 async def test_discussion_mentions(h: Harness) -> None:
     for _ in range(5):
-        await h.add(ALICE, "quest " + DESC)
+        await h.add(ALICE, "#quest " + DESC)
     start = len(h.log)
     await h.handler.handle_discussion_message("see bug-2 please", h.responder)
     assert "https://discord.com/channels/10/30/" in h.log[start].text and h.log[start].text.startswith("`#2")
@@ -539,7 +578,7 @@ async def test_unexpected_error_posts_traceback(h: Harness, monkeypatch: pytest.
 
 
 async def test_chart_command(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     assert await h.say(HELPER, "~bug chart") == ["You do not have permission to use this command"]
     replies = await h.say(TEAM, "~bug chart")
     assert replies[0].startswith("Available charts")
@@ -552,7 +591,7 @@ async def test_chart_command(h: Harness) -> None:
 
 
 async def test_long_entries_fit_in_one_message(h: Harness) -> None:
-    await h.add(ALICE, "quest " + "word " * 315)
+    await h.add(ALICE, "#quest " + "word " * 315)
     replies = await h.say(ALICE, "~bug append 1 " + "more " * 20)
     assert "exceeds the 1600 character maximum" in replies[0]
     await h.say(TEAM, "~bug assign 1 bobb")
@@ -572,4 +611,4 @@ async def test_failed_commit_leaves_no_transaction_open(h: Harness) -> None:
             h.store.conn.execute("PRAGMA defer_foreign_keys = ON")
             h.store.conn.execute("INSERT INTO entry_labels(entry_id, label, position) VALUES (999, 'quest', 0)")
     assert not h.store.conn.in_transaction
-    assert await h.add(ALICE, "quest " + DESC) == 1
+    assert await h.add(ALICE, "#quest " + DESC) == 1

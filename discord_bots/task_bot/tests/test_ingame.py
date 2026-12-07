@@ -178,7 +178,7 @@ async def test_taking_notices_is_not_rate_limited(game: Game) -> None:
 
 async def test_in_game_players_in_statistics_and_history(h: Harness, game: Game) -> None:
     for _ in range(3):
-        await h.add(ALICE, "quest " + DESC)
+        await h.add(ALICE, "#quest " + DESC)
     await game.call("POST", "/api/entries", json={"description": DESC})
     await game.call("POST", "/api/entries/1/fix", player=ALEX, name="Alex", privilege=1)
     await game.call("POST", "/api/entries/2/fix", player=ALEX, name="Alex", privilege=1)
@@ -252,7 +252,7 @@ async def test_service_tokens_refused_outside_the_cluster(h: Harness, game: Game
 
 
 async def test_bare_service_token_cannot_change_anything(h: Harness, game: Game) -> None:
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     status, _ = await game.call("POST", "/api/entries/1/redact", player=None)
     assert status == 403
     status, _ = await game.call("POST", "/api/entries/1/fix", player=None)
