@@ -32,11 +32,22 @@ spec:
           - name: secret-config
             secret:
               secretName: automated-restart
+          priorityClassName: monumenta-play-maint
           containers:
           - name: cron-automated-restart
             image: ghcr.io/teammonumenta/monumenta-automation/monumenta-automation-bot-play
             tty: false
             stdin: false
+            resources:
+              # Peak 629 MiB working set (10 days to 2026-12-05), for about a minute while it waited for shards
+              # to stop, listing every pod and deployment in the namespace once a second; ~130 MiB the rest
+              # of the run. The wait now lists only the shards it restarts. Request: a guess.
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                cpu: "2"
+                memory: 1Gi
             args:
             - /home/epic/MCEdit-And-Automation/utility_code/daily_restart.py
             volumeMounts:

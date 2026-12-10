@@ -42,6 +42,7 @@ spec:
       labels:
         app: rabbitmq
     spec:
+      priorityClassName: monumenta-build-data
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -68,12 +69,13 @@ spec:
           mountPath: /etc/rabbitmq/conf.d/20-monumenta-custom.conf
           subPath: 20-monumenta-custom.conf
         resources:
+          # Peak 214 MiB working set (10 days to 2026-12-05). Limit is room for queues backing up.
+          requests:
+            cpu: 100m
+            memory: 256Mi
           limits:
             cpu: 2
             memory: 1Gi
-          requests:
-            cpu: 100m
-            memory: 64Mi
       volumes:
         - name: rabbitmq-config
           configMap:

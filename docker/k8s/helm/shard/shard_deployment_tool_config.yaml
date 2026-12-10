@@ -8,6 +8,7 @@
 #   useHTTPForProbes
 #   memGB OR memMB
 #   memRequestMB
+#   priorityClassName
 #   cpuReqs
 #   cpuLimits
 #   cpuActiveProcessorCount
@@ -266,19 +267,20 @@
 # The values.yaml default (1280) is sized for a play shard with players on it;
 # build/stage/volt shards sit idle most of the time and there are far more of
 # them defined than can run at once, so they reserve less.
+# priorityClassName: see docker/k8s/priority-classes.yml.
 "namespace_defaults": {
     # taskBotInstances: in-game bug/suggestion reporting; off until the task-bot-tokens secret exists
-    "play" : { "gsheetCredentials": "true" , "fastMetrics": "false", "maps": "true", "cpuActiveProcessorCount": 2, "cpuLimits": "8", "cpuReqs": "250m", "autoHeapDumpEnabled": "true", "taskBotInstances": "bug suggestion" },
-    "build": { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "cpuActiveProcessorCount": 2, "cpuLimits": "4", "cpuReqs": "50m", "memRequestMB": 1024 },
-    "stage": { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "memRequestMB": 1024 },
-    "volt" : { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "memRequestMB": 1024 },
+    "play" : { "gsheetCredentials": "true" , "fastMetrics": "false", "maps": "true", "cpuActiveProcessorCount": 2, "cpuLimits": "8", "cpuReqs": "250m", "autoHeapDumpEnabled": "true", "taskBotInstances": "bug suggestion", "priorityClassName": "monumenta-play" },
+    "build": { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "cpuActiveProcessorCount": 2, "cpuLimits": "4", "cpuReqs": "50m", "memRequestMB": 1024, "priorityClassName": "monumenta-build" },
+    "stage": { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "memRequestMB": 1024, "priorityClassName": "monumenta-stage" },
+    "volt" : { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "memRequestMB": 1024, "priorityClassName": "monumenta-volt" },
 }
 
-# Memory values copied directly from /proc/meminfo
+# Memory values copied directly from /proc/meminfo (huge_pages is HugePages_Total)
 "node_info": {
     "m17":    { "full_name": "monumenta-17",        "mem_total_kB": 528044716, "huge_pages": 175000, "huge_page_size_kB": 2048, "geoDescription": "NA" },
-    "m18":    { "full_name": "monumenta-18",        "mem_total_kB": 263971944, "huge_pages":  85000, "huge_page_size_kB": 2048, "geoDescription": "EU" },
-    "m19":    { "full_name": "monumenta-19",        "mem_total_kB":  65604120, "huge_pages":  20000, "huge_page_size_kB": 2048, "geoDescription": "SEA" },
+    "m18":    { "full_name": "monumenta-18",        "mem_total_kB": 263971944, "huge_pages":  68000, "huge_page_size_kB": 2048, "geoDescription": "EU" },
+    "m19":    { "full_name": "monumenta-19",        "mem_total_kB":  65604120, "huge_pages":   5000, "huge_page_size_kB": 2048, "geoDescription": "SEA" },
 
     # These are not real hosts and exist purely for planning where to put new shards
     "new":    { "full_name": "monumenta-new",       "mem_total_kB": 528044716, "huge_pages": 175000, "huge_page_size_kB": 2048, "geoDescription": "The Big Bang" },

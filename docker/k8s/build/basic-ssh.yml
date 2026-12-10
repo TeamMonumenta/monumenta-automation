@@ -17,6 +17,7 @@ spec:
       labels:
         app: basic-ssh
     spec:
+      priorityClassName: monumenta-build
       automountServiceAccountToken: false
       # No fsGroup: it would add group read to the host key secrets, and sshd refuses those
       affinity:

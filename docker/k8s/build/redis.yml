@@ -35,6 +35,7 @@ spec:
       labels:
         app: redis
     spec:
+      priorityClassName: monumenta-build-data
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -56,12 +57,23 @@ spec:
         - name: redis-config
           mountPath: /usr/local/etc/redis/
         command: [ "redis-server", "/usr/local/etc/redis/redis.conf" ]
+        resources:
+          # No memory limit on purpose, same as play/redis.yml.
+          #
+          # Peak 600 MiB RSS, flat (10 days to 2026-12-05).
+          requests:
+            cpu: 250m
+            memory: 672Mi
       - name: redis-exporter
         image: oliver006/redis_exporter:latest
         resources:
+          # Peak 27 MiB working set (10 days to 2026-12-05).
           requests:
-            cpu: 100m
-            memory: 100Mi
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            cpu: 500m
+            memory: 128Mi
         ports:
         - containerPort: 9121
       volumes:

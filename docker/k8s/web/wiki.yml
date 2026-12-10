@@ -114,6 +114,7 @@ spec:
       labels:
         app: wiki
     spec:
+      priorityClassName: monumenta-infra
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -152,8 +153,13 @@ spec:
           mountPath: /wiki/config.yml
           subPath: config.yml
         resources:
+          # Peak 187 MiB working set (10 days to 2026-12-05).
+          requests:
+            cpu: 100m
+            memory: 224Mi
           limits:
-            cpu: 200m
+            cpu: 500m
+            memory: 768Mi
       - name: wiki-db
         image: postgres:11
         env:
@@ -173,8 +179,16 @@ spec:
           mountPath: /usr/share/postgresql/postgresql.conf.sample
           subPath: postgresql.conf.sample
         resources:
+          # Peak 36 MiB working set (10 days to 2026-12-05).
+          #
+          # No hugepages-2Mi: wiki-postgres-hugepages-config sets huge_pages = off, so postgres
+          # doesn't take pages from the pool the shards use.
+          requests:
+            cpu: 100m
+            memory: 64Mi
           limits:
-            cpu: 200m
+            cpu: 500m
+            memory: 512Mi
       volumes:
         - name: wiki-persistent-storage
           hostPath:

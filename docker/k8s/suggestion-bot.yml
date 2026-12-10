@@ -71,6 +71,7 @@ spec:
       labels:
         app: suggestion-bot
     spec:
+      priorityClassName: monumenta-infra
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:

@@ -33,6 +33,8 @@ spec:
             hostPath:
               type: Directory
               path: /nfs/play/advancements
+          # Below the shards: an hourly export should stay Pending, not evict a shard.
+          priorityClassName: monumenta-play-maint
           containers:
           - name: automation-bot
             image: ghcr.io/teammonumenta/monumenta-automation/monumenta-automation-bot-play
