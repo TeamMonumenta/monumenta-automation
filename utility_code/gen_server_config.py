@@ -401,6 +401,7 @@ if __name__ == '__main__':
         ('plugins/Monumenta/properties/LocalProperties.json', '../../../../server_config/data/plugins/{servername}/Monumenta/properties/LocalProperties.json'),
         ('plugins/MonumentaWarps.jar', '../../server_config/plugins/MonumentaWarps.jar'),
         ('plugins/MonumentaRunestones.jar', '../../server_config/plugins/MonumentaRunestones.jar'),
+        ('plugins/MonumentaRunestones', '../../server_config/data/plugins/all/MonumentaRunestones'),
         ('plugins/ChestSort.jar', '../../server_config/plugins/ChestSort.jar'),
         ('plugins/ChestSort/categories', '../../../server_config/data/plugins/all/ChestSort/categories'),
         ('plugins/HolographicDisplays.jar', '../../server_config/plugins/HolographicDisplays.jar'),
@@ -484,7 +485,6 @@ if __name__ == '__main__':
         ('plugins/LibraryOfSouls/soul_parties_database.json', '../../../server_config/data/plugins/all/LibraryOfSouls/soul_parties_database.json'),
         ('plugins/LibraryOfSouls/soul_pools_database.json', '../../../server_config/data/plugins/all/LibraryOfSouls/soul_pools_database.json'),
         ('plugins/LibraryOfSouls/bestiary_config.yml', '../../../server_config/data/plugins/all/LibraryOfSouls/bestiary_config.yml'),
-        ('plugins/MonumentaRunestones', '../../server_config/data/plugins/all/MonumentaRunestones'),
     ]
 
     openinv = [
