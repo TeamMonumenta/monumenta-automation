@@ -238,7 +238,8 @@ spec:
           capabilities:
             drop: ["ALL"]
             # SYS_CHROOT: sshd chroots its pre-auth child into /run/sshd
-            add: ["NET_BIND_SERVICE", "SETUID", "SETGID", "CHOWN", "SYS_CHROOT"]
+            # AUDIT_WRITE: sshd refuses a login with a terminal if it can't write the audit record
+            add: ["NET_BIND_SERVICE", "SETUID", "SETGID", "CHOWN", "SYS_CHROOT", "AUDIT_WRITE"]
         resources:
           requests:
             cpu: "100m"
