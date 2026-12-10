@@ -90,14 +90,20 @@ class KubernetesManager(object):
     async def list(self, names: list[str] = []) -> dict[str, dict[str, Any]]:
         """Returns the namespace's deployments (only those named, if any are) with their replicas and pod
 
-        Deployments and their pods are labelled app=<deployment name>, which is how names selects them.
+        Pods are labelled app=<deployment name>, which is how names selects them. Most deployments carry
+        the same label and are selected the same way; the rest (redis, mysql) are read by name.
         """
         selector = None if not names else f"app in ({','.join(names)})"
 
         result = {}
 
-        deployments = self._apps.list_namespaced_deployment(self._namespace, label_selector=selector)
-        for deployment in deployments.items:
+        deployments = self._apps.list_namespaced_deployment(self._namespace, label_selector=selector).items
+        found = {deployment.metadata.name for deployment in deployments}
+        for name in names:
+            if name not in found:
+                deployments.append(self._apps.read_namespaced_deployment(name, self._namespace))
+
+        for deployment in deployments:
             name = deployment.metadata.name
 
             data = {}
