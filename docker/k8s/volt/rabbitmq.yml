@@ -29,6 +29,8 @@ kind: Deployment
 metadata:
   name: rabbitmq
   namespace: volt
+  labels:
+    app: rabbitmq
 spec:
   selector:
     matchLabels:

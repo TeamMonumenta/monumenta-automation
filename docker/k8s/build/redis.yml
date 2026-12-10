@@ -22,6 +22,8 @@ kind: Deployment
 metadata:
   name: redis
   namespace: build
+  labels:
+    app: redis
 spec:
   selector:
     matchLabels:
