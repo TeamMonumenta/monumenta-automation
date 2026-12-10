@@ -22,6 +22,8 @@ kind: Deployment
 metadata:
   name: redisbackup
   namespace: play
+  labels:
+    app: redisbackup
 spec:
   selector:
     matchLabels:

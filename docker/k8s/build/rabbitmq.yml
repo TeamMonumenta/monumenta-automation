@@ -29,6 +29,8 @@ kind: Deployment
 metadata:
   name: rabbitmq
   namespace: build
+  labels:
+    app: rabbitmq
 spec:
   selector:
     matchLabels:
