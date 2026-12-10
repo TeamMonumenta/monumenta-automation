@@ -251,15 +251,21 @@
         "volt" : { "node": "m18", "hugePageMB": 1536, },
     },
     "zenith": {
-        "play" : { "node": "m17", "hugePageGB":    4, },
+        "play" : { "node": "m17", "hugePageGB":    8, },
         "stage": { "node": "m18", "hugePageGB":    3, },
         "volt" : { "node": "m18", "hugePageGB":    3, },
     },
     "zenith-2": {
-        "play":  { "node": "m17", "hugePageGB":    4, },
+        "play":  { "node": "m17", "hugePageGB":    8, },
         "stage": { "node": "m17", "hugePageGB":    3, },
         "volt" : { "node": "m17", "hugePageGB":    3, },
     },
+    "zenith-3":  { "play" : { "node": "m17", "hugePageGB": 7}, },
+    "zenith-4":  { "play" : { "node": "m17", "hugePageGB": 7}, },
+    "zenith-5":  { "play" : { "node": "m17", "hugePageGB": 7}, },
+    "zenith-6":  { "play" : { "node": "m17", "hugePageGB": 7}, },
+    "zenith-7":  { "play" : { "node": "m17", "hugePageGB": 7}, },
+    "zenith-8":  { "play" : { "node": "m17", "hugePageGB": 7}, },
 }
 
 # Defaults for each namespace
