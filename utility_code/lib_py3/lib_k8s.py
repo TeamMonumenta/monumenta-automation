@@ -1,6 +1,7 @@
 import asyncio
 import re
 from pprint import pformat
+from typing import Any
 
 import logging
 logger = logging.getLogger(__name__)
@@ -21,16 +22,19 @@ class KubernetesManager(object):
             except config.config_exception.ConfigException as e:
                 raise Exception("Failed to load k8s config - is the environment set up?")
 
-    async def _set_replicas(self, deployment_map, wait, timeout_seconds):
+        self._apps = client.AppsV1Api()
+        self._core = client.CoreV1Api()
+
+    async def _set_replicas(self, deployment_map: dict[str, int], wait: bool, timeout_seconds: int) -> None:
         # deployment_map = { deployment_name (string) : replicas (int) }
         # ex: { "bungee" : 1 }
 
         for deployment_name in deployment_map:
             replicas = deployment_map[deployment_name]
             if replicas != 0 and replicas != 1:
-                raise Exception(f"Replicas for {name} must be either 0 or 1, not {replicas}")
+                raise Exception(f"Replicas for {deployment_name} must be either 0 or 1, not {replicas}")
             try:
-                client.AppsV1Api().patch_namespaced_deployment(deployment_name, self._namespace, {'spec': {'replicas': replicas}})
+                self._apps.patch_namespaced_deployment(deployment_name, self._namespace, {'spec': {'replicas': replicas}})
             except client.rest.ApiException as e:
                 if e.status == 404:
                     # Deployment does not exist
@@ -42,7 +46,7 @@ class KubernetesManager(object):
         if wait:
             sleep_count = 0
             while True:
-                shards = await self.list()
+                shards = await self.list(list(deployment_map))
 
                 all_done = True
                 for shard in deployment_map:
@@ -83,12 +87,23 @@ class KubernetesManager(object):
         await self.stop(names, wait, timeout_seconds)
         await self.start(names, wait, timeout_seconds)
 
-    async def list(self):
+    async def list(self, names: list[str] = []) -> dict[str, dict[str, Any]]:
+        """Returns the namespace's deployments (only those named, if any are) with their replicas and pod
+
+        Pods are labelled app=<deployment name>, which is how names selects them. Most deployments carry
+        the same label and are selected the same way; the rest (redis, mysql) are read by name.
+        """
+        selector = None if not names else f"app in ({','.join(names)})"
+
         result = {}
 
-        # TODO: Filter by label so only actual shards are returned?
-        query = client.AppsV1Api().list_namespaced_deployment(self._namespace)
-        for deployment in query.items:
+        deployments = self._apps.list_namespaced_deployment(self._namespace, label_selector=selector).items
+        found = {deployment.metadata.name for deployment in deployments}
+        for name in names:
+            if name not in found:
+                deployments.append(self._apps.read_namespaced_deployment(name, self._namespace))
+
+        for deployment in deployments:
             name = deployment.metadata.name
 
             data = {}
@@ -99,8 +114,8 @@ class KubernetesManager(object):
                 data["available_replicas"] = deployment.status.available_replicas
             result[name] = data
 
-        query = client.CoreV1Api().list_namespaced_pod(self._namespace)
-        for pod in query.items:
+        pods = self._core.list_namespaced_pod(self._namespace, label_selector=selector)
+        for pod in pods.items:
 
             pod_name = pod.metadata.name
             for deployment_name in result:

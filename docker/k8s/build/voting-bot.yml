@@ -44,6 +44,7 @@ spec:
       labels:
         app: voting-bot
     spec:
+      priorityClassName: monumenta-build
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -84,9 +85,10 @@ spec:
               name: voting-bot
               key: discord-token
         resources:
-          limits:
-            cpu: 250m
-            memory: 256Mi
+          # Peak 45 MiB working set (10 days to 2026-12-05).
           requests:
             cpu: 50m
             memory: 64Mi
+          limits:
+            cpu: 250m
+            memory: 256Mi

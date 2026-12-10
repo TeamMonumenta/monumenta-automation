@@ -22,6 +22,8 @@ kind: Deployment
 metadata:
   name: redis
   namespace: stage
+  labels:
+    app: redis
 spec:
   selector:
     matchLabels:
@@ -33,6 +35,7 @@ spec:
       labels:
         app: redis
     spec:
+      priorityClassName: monumenta-stage-data
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -54,12 +57,24 @@ spec:
         - name: redis-config
           mountPath: /usr/local/etc/redis/
         command: [ "redis-server", "/usr/local/etc/redis/redis.conf" ]
+        resources:
+          # No memory limit on purpose, same as play/redis.yml.
+          #
+          # Peak 6.7 GiB RSS (10 days to 2026-12-05). Loading a copy of play's data takes it up toward
+          # play's size; with no limit that's fine.
+          requests:
+            cpu: 500m
+            memory: 8Gi
       - name: redis-exporter
         image: oliver006/redis_exporter:latest
         resources:
+          # Peak 27 MiB working set (10 days to 2026-12-05).
           requests:
-            cpu: 100m
-            memory: 100Mi
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            cpu: 500m
+            memory: 128Mi
         ports:
         - containerPort: 9121
       volumes:

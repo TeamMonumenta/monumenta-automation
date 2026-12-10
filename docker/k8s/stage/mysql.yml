@@ -41,6 +41,8 @@ kind: Deployment
 metadata:
   name: mysql
   namespace: stage
+  labels:
+    app: mysql
 spec:
   selector:
     matchLabels:

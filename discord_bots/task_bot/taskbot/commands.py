@@ -311,9 +311,11 @@ class CommandHandler:
                "labels": " ".join(self.store.labels())}
         usage = '''
 **Commands everyone can use:**
-`{prefix} add [label1,label2,...] <description>`
-    Adds a new {single} with the given (optional) label(s)
-    Label must be one of: {labels}
+`{prefix} add [#label1,label2,...] <description>`
+    Adds a new {single}
+    To add labels, put a single # followed by a comma separated list of labels
+    Example: `~bug add #boss,plugin Kaul is broken again`
+    Labels must be one of: {labels}
     Alias: report
 
 `{prefix} search labels,priorities,limit`
@@ -500,14 +502,14 @@ class CommandHandler:
 {prefix} add [label] <description>
 ```
 Example:```
-{prefix} add quest Bihahiahihaaravi refuses to talk to me when I'm wearing a fedora
+{prefix} add #quest Bihahiahihaaravi refuses to talk to me when I'm wearing a fedora
 ```
 You can also attach an image to your message to include it in the {single}
 '''.format(prefix=self.prefix, single=self.single))
 
-        # The first word is labels if it matches any; otherwise the whole text is the description
+        # The first word is labels if it starts with # and matches any; otherwise the whole text is the description
         part = args.split(maxsplit=1)
-        good_labels, failed = self.service.match_labels(part[0])
+        good_labels, failed = self.service.match_labels(part[0][1:]) if part[0][0] == "#" else ([], False)
         if good_labels and failed:
             raise self.service.labels_error()
         description = part[1] if good_labels and len(part) > 1 else args
@@ -515,8 +517,7 @@ You can also attach an image to your message to include it in the {single}
 
     async def report(self, msg: IncomingMessage, description: str, labels: str,
                      responder: Responder) -> None:
-        """The slash command: labels and description come separately, so a description
-        that starts with a label's name stays whole."""
+        # Labels and description are separate in slash command, don't need to parse labels from description
         good_labels: list[str] = []
         if labels.strip():
             good_labels, failed = self.service.match_labels(labels)
