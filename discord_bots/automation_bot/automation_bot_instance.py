@@ -1060,6 +1060,9 @@ class AutomationBotInstance(commands.Cog):
                     async with asyncio.timeout(600):
                         while heartbeat_waiting_set - set(self._socket.remote_heartbeats()):
                             await asyncio.sleep(1)
+                            if k8_task.done() and k8_task.exception():
+                                # Kubernetes gave up (say, no room to schedule a shard); no heartbeat is coming
+                                await k8_task  # Re-raise exception
                 except TimeoutError:
                     if k8_task:
                         await k8_task
@@ -1109,6 +1112,9 @@ class AutomationBotInstance(commands.Cog):
                     async with asyncio.timeout(600):
                         while heartbeat_waiting_set:
                             await asyncio.sleep(1)
+                            if k8_task.done() and k8_task.exception():
+                                # Kubernetes gave up (say, no room to schedule a shard); no heartbeat is coming
+                                await k8_task  # Re-raise exception
                             current_heartbeats = set(self._socket.remote_heartbeats())
 
                             just_stopped = stopping_set - current_heartbeats
