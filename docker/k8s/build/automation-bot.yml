@@ -25,6 +25,7 @@ rules:
       # TODO: Don't need this?
       - pods
     verbs:
+      - get
       - list
       - patch
       # TODO: Don't need this?

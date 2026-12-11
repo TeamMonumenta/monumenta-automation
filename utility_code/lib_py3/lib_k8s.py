@@ -83,6 +83,9 @@ class KubernetesManager(object):
         for name in not_done:
             try:
                 reason = self._describe_deployment(name, deployment_map[name] != 0)
+            except client.rest.ApiException as e:
+                logger.exception(f"Failed to read why {name} isn't ready")
+                reason = f"couldn't read its state ({e.status} {e.reason})"
             except Exception as e:
                 logger.exception(f"Failed to read why {name} isn't ready")
                 reason = f"couldn't read its state ({e})"
