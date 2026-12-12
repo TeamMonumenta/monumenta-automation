@@ -12,7 +12,7 @@ fn increment_player_start_dates(
     amount: i32,
     history: &str,
 ) -> anyhow::Result<()> {
-    player.load_redis_scores(domain, con)?;
+    player.load_redis(domain, con)?;
     if let Some(scores) = &mut player.scores {
         for (objective, value) in scores.iter_mut() {
             if !(*objective).contains("StartDate") {
