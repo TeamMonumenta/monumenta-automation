@@ -50,7 +50,9 @@ fn update_instance(
                     scores.insert(mapping.instance_name.to_string(), 0);
                     if let Some(loot_room_name) = mapping.loot_room_name {scores.insert(loot_room_name.to_string(), 0);}
                     if let Some(last_visit_name) = mapping.last_visit_name {scores.insert(last_visit_name.to_string(), 0);}
-                    player_content = mapping.fallback_content.to_string();
+                    if player_content == mapping.content_id {
+                        player_content = mapping.fallback_content.to_string();
+                    }
                 }
             }
         } else {
@@ -59,8 +61,10 @@ fn update_instance(
             // LootRoom* objectives intentionally? not reset - strikes can use them to give loot when you exit I think?
             // LastVisit scores not used by strikes/bosses/etc (afaik), but do get reset for overworld instance tracking
             if let Some(last_visit_name) = mapping.last_visit_name {scores.insert(last_visit_name.to_string(), 0);}
-            // Also kick the player back to the fallback content when resetting this
-            player_content = mapping.fallback_content.to_string();
+            // Also kick the player back to the fallback content when resetting this if needed
+            if player_content == mapping.content_id {
+                player_content = mapping.fallback_content.to_string();
+            }
         }
     } else if !mapping.instance_name.is_empty() && player_content == mapping.content_id {
         // Player has no scores and should be moved to fallback content
