@@ -147,6 +147,8 @@ class AutomationBotInstance(commands.Cog):
             "market ban": self.action_market_ban,
             "player find": self.action_player_find,
             "player rollback": self.action_player_rollback,
+            "player content": self.action_player_content,
+            "player content transfer": self.action_player_content,
             "player shard": self.action_player_shard,
             "player shard transfer": self.action_player_shard,
             "player account transfer": self.action_player_account_transfer,
@@ -1828,6 +1830,27 @@ Do not use for debugging quests or other scores that are likely to change often.
             setscores += 1
 
         await self.display(ctx, f"{setscores} player scores set both in redis (for offline players) and via broadcast (for online players)")
+
+    async def action_player_content(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
+        '''A tool to check what content a player is in, or transfer one more more offline players.
+Usage:
+`{cmdPrefix}player content get NickNackGus` - tells you which content NickNackGus is in
+`{cmdPrefix}player content histogram` - lists how many players are in each content
+`{cmdPrefix}player content transfer NickNackGus playerplots Off to playerplots` - sends NickNackGus to playerplots content with the history message 'off to playerplots'
+`{cmdPrefix}player content bulk_transfer lime,gray isles Some dungeons are closed` - sends everyone in lime and gray to the isles content with the history message 'some dungeons are closed'
+`{cmdPrefix}player content reset NickNackGus Tutorial testing` - resets which content NickNackGus is in with the history message 'tutorial testing'; this sends him to the tutorial
+'''
+
+        commandArgs = message.content[len(config.PREFIX + "player content") + 1:].split()
+
+        if len(commandArgs) == 0:
+            await self.help_internal(ctx, ["player content"], message.author)
+            return
+
+        ns = self._k8s.namespace
+        if ns in ('stage', 'volt'):
+            ns = 'play'
+        await self.run(ctx, [os.path.join(_top_level, "rust/bin/content_utils"), "redis://redis/", ns, *commandArgs], displayOutput=True)
 
     async def action_player_shard(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''A tool to check what shard a player is on, or transfer one more more offline players.

@@ -210,6 +210,8 @@ commands:
     - player account transfer
     - player find
     - player rollback
+    - player content
+    - player content transfer
     - player shard
     - player shard transfer
     - player transfer
@@ -292,6 +294,8 @@ permissions:
             - "+stop"
             - "+stop at"
             - "+player find"
+            - "+player content"
+            - "+player content transfer"
             - "+player shard"
             - "+player shard transfer"
             - "+player transfer"

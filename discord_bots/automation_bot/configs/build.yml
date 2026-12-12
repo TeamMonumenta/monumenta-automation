@@ -84,6 +84,8 @@ commands:
     - player account transfer
     - player find
     - player rollback
+    - player content
+    - player content transfer
     - player shard
     - player shard transfer
     - player transfer
@@ -165,8 +167,10 @@ permissions:
             - "+player account transfer"
             - "+player find"
             - "+player rollback"
-            - "+player shard transfer"
+            - "+player content"
+            - "+player content transfer"
             - "+player shard"
+            - "+player shard transfer"
             - "+player transfer"
             - "+player wipe"
             - "+prepare stage bundle"
