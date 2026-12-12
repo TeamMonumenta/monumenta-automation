@@ -1,5 +1,6 @@
 use crate::advancements::Advancements;
 use crate::contentdata::ContentData;
+use crate::stats::Stats;
 use crate::world::World;
 
 use anyhow::{self, bail};
@@ -22,6 +23,7 @@ pub struct Player {
     pub playerdata: Option<nbt::Blob>,
     pub advancements: Option<Advancements>,
     pub scores: Option<HashMap<String, i32>>,
+    pub stats: Option<Stats>,
     pub plugindata: Option<HashMap<String, serde_json::Value>>,
     pub contentdata: Option<ContentData>,
     pub sharddata: Option<HashMap<String, String>>,
@@ -33,12 +35,13 @@ impl fmt::Display for Player {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{}: name={}, data={}, advancements={}, scores={}, plugindata={}, contentdata={}, sharddata={}, remotedata={}, history={}",
+            "{}: name={}, data={}, advancements={}, scores={}, stats={}, plugindata={}, contentdata={}, sharddata={}, remotedata={}, history={}",
             self.uuid,
             if let Some(name) = &self.name { name } else { "?" },
             if self.playerdata.is_some() { "Some" } else { "None" },
             if self.advancements.is_some() { "Some" } else { "None" },
             if self.scores.is_some() { "Some" } else { "None" },
+            if self.stats.is_some() { "Some" } else { "None" },
             if self.plugindata.is_some() { "Some" } else { "None" },
             if self.contentdata.is_some() { "Some" } else { "None" },
             if self.sharddata.is_some() { "Some" } else { "None" },
@@ -52,7 +55,7 @@ impl fmt::Debug for Player {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{}: history={}\n  name={},\n  data={},\n  advancements={},\n  scores={},\n  plugindata={},\n  contentdata={},\n  sharddata={},\n  remotedata={}",
+            "{}: history={}\n  name={},\n  data={},\n  advancements={},\n  scores={},\n  stats={},\n  plugindata={},\n  contentdata={},\n  sharddata={},\n  remotedata={}",
             self.uuid,
             if let Some(history) = &self.history { history } else { "None" },
             if let Some(name) = &self.name { name } else { "?" },
@@ -63,6 +66,11 @@ impl fmt::Debug for Player {
                 "None".to_string()
             },
             if let Some(scores) = &self.scores { format!("{:?}", scores) } else { "None".to_string() },
+            if let Some(stats) = &self.stats {
+                stats.to_string_pretty()
+            } else {
+                "None".to_string()
+            },
             if let Some(plugindata) = &self.plugindata {
                 format!("{:?}", plugindata)
             } else {
@@ -91,6 +99,7 @@ impl Player {
             playerdata: None,
             advancements: None,
             scores: None,
+            stats: None,
             plugindata: None,
             contentdata: None,
             sharddata: None,
@@ -100,7 +109,14 @@ impl Player {
     }
 
     pub fn from_name(name: &str, con: &mut redis::Connection) -> anyhow::Result<Player> {
-        let player_uuid_str: String = con.hget("name2uuid", name)?;
+        let player_uuid_str: String = match con.hget("name2uuid", name) {
+            Ok(player_uuid_str) => {
+                player_uuid_str
+            },
+            _ => {
+                bail!("Could not find matching player UUID for name {}", name);
+            }
+        };
         let uuid = Uuid::parse_str(&player_uuid_str)?;
 
         Ok(Player {
@@ -109,6 +125,7 @@ impl Player {
             playerdata: None,
             advancements: None,
             scores: None,
+            stats: None,
             plugindata: None,
             contentdata: None,
             sharddata: None,
@@ -137,6 +154,7 @@ impl Player {
         self.load_world_player_data(world)?;
         self.load_world_advancements(world)?;
         self.load_world_scores(world)?;
+        self.load_world_stats(world)?;
         self.plugindata = Some(HashMap::new());
         self.contentdata = Some(ContentData::new());
         self.update_history(&world.get_name());
@@ -163,6 +181,15 @@ impl Player {
         }
     }
 
+    pub fn load_world_stats(&mut self, world: &World) -> anyhow::Result<()> {
+        // Stats are optional - a world may not have a stats file for every player
+        self.stats = match world.get_player_stats_file(&self.uuid) {
+            Ok(mut file) => Some(Stats::load_from_file(&mut file)?),
+            Err(_) => None,
+        };
+        Ok(())
+    }
+
     pub fn load_redis(&mut self, domain: &str, con: &mut redis::Connection) -> anyhow::Result<()> {
         if let Err(err) = self.load_redis_player_data(domain, con) {
             bail!("Failed to load player data for {}: {}", self.uuid.hyphenated(), err);
@@ -172,6 +199,9 @@ impl Player {
         }
         if let Err(err) = self.load_redis_scores(domain, con) {
             bail!("Failed to load scores for {}: {}", self.uuid.hyphenated(), err);
+        }
+        if let Err(err) = self.load_redis_stats(domain, con) {
+            bail!("Failed to load stats for {}: {}", self.uuid.hyphenated(), err);
         }
         if let Err(err) = self.load_redis_plugindata(domain, con) {
             bail!("Failed to load plugindata for {}: {}", self.uuid.hyphenated(), err);
@@ -207,6 +237,17 @@ impl Player {
         let scores: String = con.lindex(format!("{}:playerdata:{}:scores", domain, self.uuid.hyphenated()), 0)?;
         let scores: HashMap<String, i32> = serde_json::from_str(&scores)?;
         self.scores = Some(scores);
+        Ok(())
+    }
+
+    pub fn load_redis_stats(&mut self, domain: &str, con: &mut redis::Connection) -> anyhow::Result<()> {
+        // Stats are optional - players who were wiped or never left the tutorial (pre-2026 update) have none (nil)
+        let stats: Option<String> =
+            con.lindex(format!("{}:playerdata:{}:stats", domain, self.uuid.hyphenated()), 0)?;
+        self.stats = match stats {
+            Some(stats) => Some(Stats::load_from_string(&stats)?),
+            None => None,
+        };
         Ok(())
     }
 
@@ -263,6 +304,7 @@ impl Player {
         self.save_redis_player_data(domain, con)?;
         self.save_redis_advancements(domain, con)?;
         self.save_redis_scores(domain, con)?;
+        self.save_redis_stats(domain, con)?;
         self.save_redis_plugindata(domain, con)?;
         self.save_redis_contentdata(domain, con)?;
         self.save_redis_sharddata(domain, con)?;
@@ -282,6 +324,7 @@ impl Player {
         con.ltrim::<_, ()>(format!("{}:playerdata:{}:plugins", domain, self.uuid.hyphenated()), 0, count - 1)?;
         con.ltrim::<_, ()>(format!("{}:playerdata:{}:content", domain, self.uuid.hyphenated()), 0, count - 1)?;
         con.ltrim::<_, ()>(format!("{}:playerdata:{}:advancements", domain, self.uuid.hyphenated()), 0, count - 1)?;
+        con.ltrim::<_, ()>(format!("{}:playerdata:{}:stats", domain, self.uuid.hyphenated()), 0, count - 1)?;
         con.ltrim::<_, ()>(format!("{}:playerdata:{}:data", domain, self.uuid.hyphenated()), 0, count - 1)?;
         Ok(())
     }
@@ -292,6 +335,7 @@ impl Player {
         con.del::<_, ()>(format!("{}:playerdata:{}:plugins", domain, self.uuid.hyphenated()))?;
         con.del::<_, ()>(format!("{}:playerdata:{}:content", domain, self.uuid.hyphenated()))?;
         con.del::<_, ()>(format!("{}:playerdata:{}:advancements", domain, self.uuid.hyphenated()))?;
+        con.del::<_, ()>(format!("{}:playerdata:{}:stats", domain, self.uuid.hyphenated()))?;
         con.del::<_, ()>(format!("{}:playerdata:{}:data", domain, self.uuid.hyphenated()))?;
         con.del::<_, ()>(format!("{}:playerdata:{}:sharddata", domain, self.uuid.hyphenated()))?;
         con.del::<_, ()>(format!("{}:playerdata:{}:remotedata", domain, self.uuid.hyphenated()))?;
@@ -310,6 +354,12 @@ impl Player {
                 .unwrap(),
         )?;
         self.save_file_scores(basepath.join(format!("scores/{}.json", uuidstr)).to_str().unwrap())?;
+        self.save_file_stats(
+            basepath
+                .join(format!("stats/{}.json", uuidstr))
+                .to_str()
+                .unwrap(),
+        )?;
         self.save_file_plugindata(basepath.join(format!("plugindata/{}.json", uuidstr)).to_str().unwrap())?;
         self.save_file_contentdata(basepath.join(format!("contentdata/{}.json", uuidstr)).to_str().unwrap())?;
         self.save_file_sharddata(basepath.join(format!("sharddata/{}.json", uuidstr)).to_str().unwrap())?;
@@ -347,6 +397,16 @@ impl Player {
         if let Some(scores) = &self.scores {
             let scores: String = serde_json::to_string(scores)?;
             fs::write(filepath, scores)?;
+        }
+        Ok(())
+    }
+
+    pub fn save_file_stats(&self, filepath: &str) -> anyhow::Result<()> {
+        let path = Path::new(filepath);
+        fs::create_dir_all(path.parent().unwrap().to_str().unwrap())?;
+
+        if let Some(stats) = &self.stats {
+            fs::write(filepath, stats.to_string())?;
         }
         Ok(())
     }
@@ -411,6 +471,7 @@ impl Player {
         self.load_file_player_data(&basepath.join(format!("playerdata/{}.dat", uuidstr)))?;
         self.load_file_advancements(&basepath.join(format!("advancements/{}.json", uuidstr)))?;
         self.load_file_scores(&basepath.join(format!("scores/{}.json", uuidstr)))?;
+        self.load_file_stats(&basepath.join(format!("stats/{}.json", uuidstr)))?;
         self.load_file_plugindata(&basepath.join(format!("plugindata/{}.json", uuidstr)))?;
         self.load_file_contentdata(&basepath.join(format!("contentdata/{}.json", uuidstr)))?;
         self.load_file_sharddata(&basepath.join(format!("sharddata/{}.json", uuidstr)))?;
@@ -456,6 +517,16 @@ impl Player {
         if let Some(scores) = &self.scores {
             let scores: String = serde_json::to_string(scores)?;
             con.lpush::<_, _, ()>(format!("{}:playerdata:{}:scores", domain, self.uuid.hyphenated()), scores)?;
+        }
+        Ok(())
+    }
+
+    fn save_redis_stats(&self, domain: &str, con: &mut redis::Connection) -> anyhow::Result<()> {
+        if let Some(stats) = &self.stats {
+            con.lpush::<_, _, ()>(
+                format!("{}:playerdata:{}:stats", domain, self.uuid.hyphenated()),
+                stats.to_string(),
+            )?;
         }
         Ok(())
     }
@@ -523,6 +594,16 @@ impl Player {
         let contents = fs::read_to_string(path)?;
         let scores: HashMap<String, i32> = serde_json::from_str(&contents)?;
         self.scores = Some(scores);
+        Ok(())
+    }
+
+    fn load_file_stats(&mut self, path: &Path) -> anyhow::Result<()> {
+        // Stats are optional - save_file_stats() doesn't write a file if the player had none
+        self.stats = if path.is_file() {
+            Some(Stats::load_from_file(&mut World::get_file_common(path)?)?)
+        } else {
+            None
+        };
         Ok(())
     }
 
