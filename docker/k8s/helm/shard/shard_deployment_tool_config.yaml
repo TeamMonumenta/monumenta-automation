@@ -35,48 +35,48 @@
 
     # R1
     "valley": {
-        "play" : { "node": "m17", "hugePageGB": 7, "cpuActiveProcessorCount": 4},
+        "play" : { "node": "m17", "hugePageGB": 7, "cpuActiveProcessorCount": 4, "memRequestMB": 1920 },
         "build": { "node": "m18", "hugePageGB": 6, },
         "stage": { "node": "m18", "hugePageGB": 3, },
         "volt" : { "node": "m18", "hugePageGB": 3, },
     },
     "valley-2": {
-        "play" : { "node": "m17", "hugePageGB": 7, "cpuActiveProcessorCount": 4},
+        "play" : { "node": "m17", "hugePageGB": 7, "cpuActiveProcessorCount": 4, "memRequestMB": 1920 },
         "stage": { "node": "m17", "hugePageGB": 3, },
         "volt" : { "node": "m17", "hugePageGB": 3, },
     },
-    "valley-3": { "play" : { "node": "m17", "hugePageGB": 7, "cpuActiveProcessorCount": 4}, },
+    "valley-3": { "play" : { "node": "m17", "hugePageGB": 7, "cpuActiveProcessorCount": 4, "memRequestMB": 1920 }, },
 
     # R2
     "isles": {
-        "play" : { "node": "m17", "hugePageGB": 5, "cpuActiveProcessorCount": 4},
+        "play" : { "node": "m17", "hugePageGB": 5, "cpuActiveProcessorCount": 4, "memRequestMB": 1920 },
         "build": { "node": "m18", "hugePageGB": 6, },
         "stage": { "node": "m18", "hugePageGB": 4, },
         "volt" : { "node": "m18", "hugePageGB": 4, },
     },
     "isles-2": {
-        "play" : { "node": "m17", "hugePageGB": 5, "cpuActiveProcessorCount": 4},
+        "play" : { "node": "m17", "hugePageGB": 5, "cpuActiveProcessorCount": 4, "memRequestMB": 1920 },
     },
 
     # R3
     "ring": {
-        "play":  { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 8, "cpuLimits": "10"}, # usb's experiment
+        "play":  { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 8, "cpuLimits": "10", "memRequestMB": 1920 }, # usb's experiment
         "build": { "node": "m18", "hugePageGB": 6, },
         "stage": { "node": "m18", "hugePageGB": 3, },
         "volt" : { "node": "m18", "hugePageGB": 3, },
     },
     "ring-2":  {
-        "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4},
+        "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4, "memRequestMB": 1920 },
         "stage": { "node": "m17", "hugePageGB": 3, },
         "volt" : { "node": "m17", "hugePageGB": 3, },
     },
-    "ring-3":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4}, },
-    "ring-4":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4}, },
-    "ring-5":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4}, },
-    "ring-6":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4}, },
-    "ring-7":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4}, },
-    "ring-8":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4}, },
-    "ring-9":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4}, },
+    "ring-3":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4, "memRequestMB": 1920 }, },
+    "ring-4":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4, "memRequestMB": 1920 }, },
+    "ring-5":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4, "memRequestMB": 1920 }, },
+    "ring-6":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4, "memRequestMB": 1920 }, },
+    "ring-7":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4, "memRequestMB": 1920 }, },
+    "ring-8":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4, "memRequestMB": 1920 }, },
+    "ring-9":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4, "memRequestMB": 1920 }, },
 
     # Plots
     "plots": {
@@ -236,12 +236,12 @@
         "volt" : { "node": "m18", "hugePageGB": 3   , },
     },
     "indigo": {
-        "play" : { "node": "m17", "hugePageGB": 5   , "cpuActiveProcessorCount": 4, },
+        "play" : { "node": "m17", "hugePageGB": 5   , "cpuActiveProcessorCount": 4, "memRequestMB": 1920, },
         "stage": { "node": "m18", "hugePageMB": 3072, },
         "volt" : { "node": "m18", "hugePageMB": 3072, },
     },
     "fortune": {
-        "play" : { "node": "m17", "hugePageGB": 6   , "cpuActiveProcessorCount": 4, },
+        "play" : { "node": "m17", "hugePageGB": 6   , "cpuActiveProcessorCount": 4, "memRequestMB": 1920, },
         "stage": { "node": "m18", "hugePageMB": 3072, },
         "volt" : { "node": "m18", "hugePageMB": 3072, },
     },
@@ -269,17 +269,15 @@
 }
 
 # Defaults for each namespace
-# memRequestMB is the non-hugepage memory the scheduler reserves for a shard.
-# The values.yaml default (1280) is sized for a play shard with players on it;
-# build/stage/volt shards sit idle most of the time and there are far more of
-# them defined than can run at once, so they reserve less.
 # priorityClassName: see docker/k8s/priority-classes.yml.
+# memRequestMB: no per-namespace value. Every shard gets the values.yaml default, and
+# the large play shards above set 1920.
 "namespace_defaults": {
     # taskBotInstances: in-game bug/suggestion reporting; off until the task-bot-tokens secret exists
     "play" : { "gsheetCredentials": "true" , "fastMetrics": "false", "maps": "true", "cpuActiveProcessorCount": 2, "cpuLimits": "8", "cpuReqs": "250m", "autoHeapDumpEnabled": "true", "taskBotInstances": "bug suggestion", "priorityClassName": "monumenta-play" },
-    "build": { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "cpuActiveProcessorCount": 2, "cpuLimits": "4", "cpuReqs": "50m", "memRequestMB": 1024, "priorityClassName": "monumenta-build" },
-    "stage": { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "memRequestMB": 1024, "priorityClassName": "monumenta-stage" },
-    "volt" : { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "memRequestMB": 1024, "priorityClassName": "monumenta-volt" },
+    "build": { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "cpuActiveProcessorCount": 2, "cpuLimits": "4", "cpuReqs": "50m", "priorityClassName": "monumenta-build" },
+    "stage": { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "priorityClassName": "monumenta-stage" },
+    "volt" : { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "priorityClassName": "monumenta-volt" },
 }
 
 # Memory values copied directly from /proc/meminfo (huge_pages is HugePages_Total)

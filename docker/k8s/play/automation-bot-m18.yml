@@ -64,6 +64,14 @@ spec:
         image: ghcr.io/teammonumenta/monumenta-automation/monumenta-automation-bot-play
         tty: false
         stdin: false
+        resources:
+          # ~150 MiB most of the time, 3.3 GiB peak RSS during the weekly update (10 days to 2026-12-05).
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: "12"
+            memory: 8Gi
         volumeMounts:
         - name: nfs-play-m18
           mountPath: /home/epic/play/m18

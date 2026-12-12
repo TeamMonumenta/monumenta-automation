@@ -28,6 +28,8 @@ spec:
   selector:
     matchLabels:
       app: redisbackup
+  # Normally scaled to 0. Without this, applying the file starts one.
+  replicas: 0
   strategy:
     type: Recreate
   template:
@@ -57,6 +59,11 @@ spec:
         - name: redisbackup-config
           mountPath: /usr/local/etc/redis/
         command: [ "redis-server", "/usr/local/etc/redis/redis.conf" ]
+        resources:
+          # Loads the same data as play/redis, so the same request and no memory limit.
+          requests:
+            cpu: "1"
+            memory: 20Gi
       volumes:
         - name: redisbackup-persistent-storage
           hostPath:

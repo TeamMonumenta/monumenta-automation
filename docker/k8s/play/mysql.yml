@@ -51,6 +51,7 @@ spec:
       labels:
         app: mysql
     spec:
+      priorityClassName: monumenta-play-data
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -81,8 +82,15 @@ spec:
         - name: mysql-config
           mountPath: /etc/mysql/conf.d
         resources:
+          # No memory limit on purpose, same as play/redis.yml.
+          #
+          # 18.0-18.5 GiB RSS, flat. CPU 1.2 cores median, hits 3 and gets throttled
+          # (10 days to 2026-12-05).
+          requests:
+            cpu: "2"
+            memory: 20Gi
           limits:
-            cpu: "3"
+            cpu: "6"
       volumes:
         - name: mysql-persistent-storage
           hostPath:
