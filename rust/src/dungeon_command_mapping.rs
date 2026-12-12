@@ -1,17 +1,17 @@
-struct DungeonCommandMapping {
-    content_id: &'static str,
-    shard_name: &'static str,
-    instance_name: &'static str,
-    loot_room_name: Option<&'static str>,
-    start_date_name: Option<&'static str>,
-    duration_days: Option<i32>,
-    last_visit_name: Option<&'static str>,
-    fallback_content: &'static str,
-    return_shard_name: &'static str,
+pub struct DungeonCommandMapping {
+    pub content_id: &'static str,
+    pub shard_name: &'static str,
+    pub instance_name: &'static str,
+    pub loot_room_name: Option<&'static str>,
+    pub start_date_name: Option<&'static str>,
+    pub duration_days: Option<i32>,
+    pub last_visit_name: Option<&'static str>,
+    pub fallback_content: &'static str,
+    pub return_shard_name: &'static str,
 }
 
 // TODO: Strikes and other overworld content should not share scores, but have unique scores instead
-const INSTANCES: [DungeonCommandMapping; 55] = [
+pub const INSTANCES: [DungeonCommandMapping; 55] = [
     // Misc - might not stick here, but something needs to set players' content when on non-expiring instances (yes I'm counting overworld instances re-shuffling you). Instance name is empty to prevent the value from resetting.
     DungeonCommandMapping {content_id: "build", shard_name: "build", instance_name: "", loot_room_name: None, start_date_name: None, duration_days: None, last_visit_name: None, fallback_content: "build", return_shard_name: "build"},
     DungeonCommandMapping {content_id: "plots", shard_name: "plots", instance_name: "", loot_room_name: None, start_date_name: None, duration_days: None, last_visit_name: None, fallback_content: "plots", return_shard_name: "plots"},

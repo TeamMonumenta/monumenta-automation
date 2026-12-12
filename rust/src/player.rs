@@ -300,18 +300,15 @@ impl Player {
     }
 
     pub fn get_shard(&self, domain: &str, con: &mut redis::Connection) -> anyhow::Result<String> {
-        let shard: String = shard::get_shard(con, domain, &self.uuid)?;
-        Ok(shard)
+        shard::get_shard(con, domain, &self.uuid)
     }
 
     pub fn set_shard(&self, domain: &str, con: &mut redis::Connection, shard: &str) -> anyhow::Result<()> {
-        shard::set_shard(con, domain, &self.uuid, shard)?;
-        Ok(())
+        shard::set_shard(con, domain, &self.uuid, shard)
     }
 
     pub fn reset_shard(&self, domain: &str, con: &mut redis::Connection) -> anyhow::Result<()> {
-        shard::reset_shard(con, domain, &self.uuid)?;
-        Ok(())
+        shard::reset_shard(con, domain, &self.uuid)
     }
 
     pub fn save_dir(&self, basepath: &str) -> anyhow::Result<()> {

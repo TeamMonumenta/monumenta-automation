@@ -6,15 +6,17 @@ use std::{
 
 use anyhow::{self, bail};
 use chrono::prelude::*;
-use rayon::prelude::*;
+//use rayon::prelude::*;
 use simplelog::*;
 use uuid::Uuid;
 
-use monumenta:dungeon_command_mapping::{DungeonCommandMapping, INSTANCES};
+use monumenta::contentdata::ContentData;
+use monumenta::dungeon_command_mapping::{DungeonCommandMapping, INSTANCES};
 use monumenta::player::Player;
+use monumenta::shard::get_base_name;
 
 fn usage() {
-    println!("Usage: weekly_update_player_scores path/to/directory");
+    println!("Usage: weekly_update_player_scores 'redis://127.0.0.1/' path/to/directory");
 }
 
 fn update_instance(
@@ -23,11 +25,11 @@ fn update_instance(
     player_shard: &String,
     days_since_epoch: i32,
 ) {
-    let old_content: String = if Some(content_data) = &player.contentdata {content_data.get_id()} else {""};
-    let mut player_content: String = player_content.clone();
+    let old_content: String = if let Some(content_data) = &player.contentdata {content_data.get_id()} else {"".to_string()};
+    let mut player_content: String = old_content.clone();
 
-    if &player_content.is_empty() && player_shard == mapping.shard_name {
-        player_content = mapping.content_id;
+    if player_content.is_empty() && player_shard == mapping.shard_name {
+        player_content = mapping.content_id.to_string();
     }
 
     if !mapping.instance_name.is_empty() && let Some(scores) = &mut player.scores {
@@ -48,7 +50,7 @@ fn update_instance(
                     scores.insert(mapping.instance_name.to_string(), 0);
                     if let Some(loot_room_name) = mapping.loot_room_name {scores.insert(loot_room_name.to_string(), 0);}
                     if let Some(last_visit_name) = mapping.last_visit_name {scores.insert(last_visit_name.to_string(), 0);}
-                    player_content = mapping.fallback_content;
+                    player_content = mapping.fallback_content.to_string();
                 }
             }
         } else {
@@ -58,17 +60,17 @@ fn update_instance(
             // LastVisit scores not used by strikes/bosses/etc (afaik), but do get reset for overworld instance tracking
             if let Some(last_visit_name) = mapping.last_visit_name {scores.insert(last_visit_name.to_string(), 0);}
             // Also kick the player back to the fallback content when resetting this
-            player_content = mapping.fallback_content;
+            player_content = mapping.fallback_content.to_string();
         }
     } else if !mapping.instance_name.is_empty() && player_content == mapping.content_id {
         // Player has no scores and should be moved to fallback content
-        player_content = mapping.fallback_content;
+        player_content = mapping.fallback_content.to_string();
     }
 
     if old_content != player_content {
         // Content needs to be updated
         let mut content_data: ContentData = ContentData::new();
-        content_data.set_id(&content);
+        content_data.set_id(&player_content);
         player.contentdata = Some(content_data);
     }
 }
@@ -117,7 +119,7 @@ fn fix_total_level(scores: &mut HashMap<String, i32>) {
     scores.insert("TotalLevel".to_string(), CorrectedLevel);
 }
 
-fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
+fn update_player_scores(con: &mut redis::Connection, player: &mut Player, days_since_epoch: i32) {
     /*
         all of these scores are 100% unused
      */
@@ -197,10 +199,15 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
     ]);
     
     /* Reset dungeon scores if their StartDate is more than old enough for them to expire */
-    // TODO Need to get the player's actual shard, reduce it to the base shard name
-    let player_shard: String = "valley-3".to_string();
+    // TODO Once every player has content data set, and it no longer gets cleared, the shard check can be removed.
+    // That will allow parallel compute again.
+    let player_shard: String = match player.get_shard("play", con) {
+        Ok(shard) => {shard},
+        _ => {"uhoh".to_string()}, // TODO Need to figure out an actual solution for this here
+    };
+    let base_shard: String = get_base_name(&player_shard).unwrap_or(player_shard.clone());
     for instance_mapping in INSTANCES {
-        update_instance(instance_mapping, player, player_shard, days_since_epoch);
+        update_instance(&instance_mapping, player, &base_shard, days_since_epoch);
     }
 
     if let Some(scores) = &mut player.scores {
@@ -267,12 +274,16 @@ fn main() -> anyhow::Result<()> {
 
     let mut args: Vec<String> = env::args().collect();
 
-    if args.len() != 2 {
+    if args.len() != 3 {
         usage();
         return Ok(());
     }
 
     args.remove(0);
+
+    let redis_uri = args.remove(0);
+    let client = redis::Client::open(redis_uri)?;
+    let mut con: redis::Connection = client.get_connection()?;
 
     // Get the path to the project_epic directory
     let basedir = args.remove(0);
@@ -305,12 +316,13 @@ fn main() -> anyhow::Result<()> {
     let start = Utc::now().time(); // START
     let days_since_epoch: i32 = (Utc::now() - Utc.timestamp_nanos(0)).num_days() as i32;
 
-    uuids.par_iter().for_each(|uuid| {
+    // TODO This can be par_iter() again once the call to redis for the players' shards is removed
+    uuids.iter().for_each(|uuid| {
         let mut player = Player::new(*uuid);
         player.load_dir(basedirpath).unwrap();
 
         player.update_history("Weekly update");
-        update_player_scores(&mut player, days_since_epoch);
+        update_player_scores(&mut con, &mut player, days_since_epoch);
 
         /* Remove all the per-shard data */
         if let Some(sharddata) = &mut player.sharddata {
@@ -345,21 +357,6 @@ fn main() -> anyhow::Result<()> {
             player.plugindata = Some(plugindata);
         }
         */
-
-        /* Update player content data */
-        if let Some(contentdata) = &mut player.contentdata {
-            /* TODO
-
-            Need to combine this with score changes, moving players to the appropriate overworld if
-            their instance expired. RedisSync is getting support for tracking fallback content for this,
-            then we only need to hard-code the fallback content here. That or write something to read the
-            redis-sync config maybe? Certain other content should also move the player to the overworld, such
-            as quest worlds. That said, players in a dungeon that hasn't expired, or a plot, should stay there.
-
-            In the meantime, an empty string defaults the player back to the default world of the shard.
-            */
-            contentdata.set_id("");
-        }
 
         player.save_dir(basedirpath).unwrap();
     });
