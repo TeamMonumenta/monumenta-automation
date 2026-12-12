@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import sys
+import unicodedata
 import uuid
 
 sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "../../quarry"))
@@ -430,6 +431,14 @@ class DictWithDefault(dict):
 NON_PLAIN_REGEX = re.compile('[^ -~]')
 
 
+def to_plain_text(text: str) -> str:
+    """Strip text down to printable ASCII, keeping the base letter of accented letters.
+
+    Must match the plugin's ItemUtils.toPlainTagText.
+    """
+    return NON_PLAIN_REGEX.sub('', unicodedata.normalize('NFD', text)).strip()
+
+
 def update_plain_tag(item_nbt: nbt.TagCompound) -> None:
     """Given a Minecraft item's tag, (re)generate tag.plain.
 
@@ -458,14 +467,14 @@ def update_plain_tag(item_nbt: nbt.TagCompound) -> None:
                 for formatted in item_nbt.iter_multipath(formatted_path):
                     formatted_str = formatted.value
                     plain_str = parse_name_possibly_json(formatted_str, remove_color=True)
-                    plain_str = NON_PLAIN_REGEX.sub('', plain_str).strip()
+                    plain_str = to_plain_text(plain_str)
                     plain_subtag.at_path(plain_subpath).value.append(nbt.TagString(plain_str))
 
             else: # Single path, not multipath
                 formatted = item_nbt.at_path(formatted_path)
                 formatted_str = formatted.value
                 plain_str = parse_name_possibly_json(formatted_str, remove_color=True)
-                plain_str = NON_PLAIN_REGEX.sub('', plain_str).strip()
+                plain_str = to_plain_text(plain_str)
                 plain_subtag.value[plain_subpath] = nbt.TagString(plain_str)
 
 
