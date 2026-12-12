@@ -1,8 +1,10 @@
 pub mod advancements;
 pub mod contentdata;
+pub mod dungeon_command_mapping;
 pub mod hprof;
 pub mod leaderboards;
 pub mod lockout_lib;
 pub mod player;
+pub mod shard;
 pub mod scoreboard;
 pub mod world;

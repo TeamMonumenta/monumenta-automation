@@ -1,9 +1,11 @@
-use redis::Commands;
+use monumenta::shard::{get_shard, set_shard, reset_shard, iter_player_shards};
 
+use redis::Commands;
 use std::{
     collections::{BTreeMap, HashSet},
     env,
 };
+use uuid::Uuid;
 
 fn usage() {
     println!("Usage: shard_utils 'redis://127.0.0.1/' <domain> get <player_name>");
@@ -30,14 +32,13 @@ fn main() -> anyhow::Result<()> {
     let mut con: redis::Connection = client.get_connection()?;
 
     let domain = args.remove(0);
-    let locations_key = format!("{}:bungee:locations", domain);
 
     match &args.remove(0)[..] {
-        "get" => get(&mut con, &locations_key, &mut args),
-        "histogram" => histogram(&mut con, &locations_key, &mut args),
-        "transfer" => transfer(&mut con, &locations_key, &mut args),
-        "bulk_transfer" => bulk_transfer(&mut con, &locations_key, &mut args),
-        "reset" => reset(&mut con, &locations_key, &mut args),
+        "get" => get(&mut con, &domain, &mut args),
+        "histogram" => histogram(&mut con, &domain, &mut args),
+        "transfer" => transfer(&mut con, &domain, &mut args),
+        "bulk_transfer" => bulk_transfer(&mut con, &domain, &mut args),
+        "reset" => reset(&mut con, &domain, &mut args),
         _ => {
             usage();
             Ok(())
@@ -45,23 +46,24 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
-fn get(con: &mut redis::Connection, locations_key: &String, args: &mut Vec<String>) -> anyhow::Result<()> {
+fn get(con: &mut redis::Connection, domain: &str, args: &mut Vec<String>) -> anyhow::Result<()> {
     if args.len() != 1 {
         usage();
         return Ok(());
     }
 
     let player_name = args.remove(0);
-    let player_uuid_str: String = con.hget("name2uuid", &player_name)?;
+    let uuid_str: String = con.hget("name2uuid", &player_name)?;
+    let uuid: Uuid = Uuid::parse_str(&uuid_str).unwrap();
 
-    let shard: String = con.hget(locations_key, &player_uuid_str)?;
+    let shard: String = get_shard(con, &domain, &uuid)?;
 
     println!("{} is on {}", player_name, shard);
 
     Ok(())
 }
 
-fn histogram(con: &mut redis::Connection, locations_key: &String, args: &mut [String]) -> anyhow::Result<()> {
+fn histogram(con: &mut redis::Connection, domain: &str, args: &mut [String]) -> anyhow::Result<()> {
     if !args.is_empty() {
         usage();
         return Ok(());
@@ -70,7 +72,7 @@ fn histogram(con: &mut redis::Connection, locations_key: &String, args: &mut [St
     println!("Histogram:");
     let mut total_players: usize = 0;
     let mut player_counts: BTreeMap<String, usize> = BTreeMap::new();
-    let iter: redis::Iter<'_, (String, String)> = con.hscan(locations_key)?;
+    let iter: redis::Iter<'_, (String, String)> = iter_player_shards(con, &domain)?;
     for (_, shard) in iter {
         total_players += 1;
         match player_counts.get(&shard) {
@@ -134,24 +136,25 @@ fn histogram_len(count: usize) -> usize {
     (count as f32 + 1.).log2().ceil() as usize
 }
 
-fn transfer(con: &mut redis::Connection, locations_key: &String, args: &mut Vec<String>) -> anyhow::Result<()> {
+fn transfer(con: &mut redis::Connection, domain: &str, args: &mut Vec<String>) -> anyhow::Result<()> {
     if args.len() != 2 {
         usage();
         return Ok(());
     }
 
     let player_name = args.remove(0);
-    let player_uuid_str: String = con.hget("name2uuid", &player_name)?;
+    let uuid_str: String = con.hget("name2uuid", &player_name)?;
+    let uuid: Uuid = Uuid::parse_str(&uuid_str).unwrap();
 
     let shard: String = args.remove(0);
-    con.hset::<_, _, _, ()>(&locations_key, &player_uuid_str, &shard)?;
+    set_shard(con, &domain, &uuid, &shard)?;
 
     println!("Transferred {} to {}", player_name, shard);
 
     Ok(())
 }
 
-fn bulk_transfer(con: &mut redis::Connection, locations_key: &String, args: &mut Vec<String>) -> anyhow::Result<()> {
+fn bulk_transfer(con: &mut redis::Connection, domain: &String, args: &mut Vec<String>) -> anyhow::Result<()> {
     if args.len() != 2 {
         usage();
         return Ok(());
@@ -175,35 +178,36 @@ fn bulk_transfer(con: &mut redis::Connection, locations_key: &String, args: &mut
     }
 
     println!("Getting list to modify...");
-    let mut to_update: HashSet<String> = HashSet::new();
-    let iter: redis::Iter<'_, (String, String)> = con.hscan(locations_key)?;
-    for (player_uuid_str, from_shard) in iter {
+    let mut to_update: HashSet<Uuid> = HashSet::new();
+    let iter: redis::Iter<'_, (String, String)> = iter_player_shards(con, &domain)?;
+    for (uuid_str, from_shard) in iter {
         if from_shards.contains(&from_shard) {
-            to_update.insert(player_uuid_str);
+            let uuid: Uuid = Uuid::parse_str(&uuid_str).unwrap();
+            to_update.insert(uuid);
         }
     }
     println!("Applying changes...");
     let mut to_index: usize = 0;
-    for player_uuid_str in &to_update {
+    for uuid in &to_update {
         let to_shard: &String = to_shards_vec.get(to_index).unwrap();
         to_index = (to_index + 1) % to_shards_vec.len();
-        con.hset::<_, _, _, ()>(&locations_key, &player_uuid_str, &to_shard)?;
+        set_shard(con, &domain, &uuid, &to_shard)?;
     }
     println!("Transferred {} players", &to_update.len());
 
     Ok(())
 }
 
-fn reset(con: &mut redis::Connection, locations_key: &String, args: &mut Vec<String>) -> anyhow::Result<()> {
+fn reset(con: &mut redis::Connection, domain: &String, args: &mut Vec<String>) -> anyhow::Result<()> {
     if args.len() != 1 {
         usage();
         return Ok(());
     }
 
     let player_name = args.remove(0);
-    let player_uuid_str: String = con.hget("name2uuid", &player_name)?;
-
-    con.hdel::<_, _, ()>(&locations_key, &player_uuid_str)?;
+    let uuid_str: String = con.hget("name2uuid", &player_name)?;
+    let uuid: Uuid = Uuid::parse_str(&uuid_str).unwrap();
+    reset_shard(con, &domain, &uuid)?;
 
     println!("Reset the shard for {}", player_name);
 
