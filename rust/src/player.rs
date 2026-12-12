@@ -1,3 +1,4 @@
+use crate::shard;
 use crate::advancements::Advancements;
 use crate::contentdata::ContentData;
 use crate::world::World;
@@ -295,6 +296,21 @@ impl Player {
         con.del::<_, ()>(format!("{}:playerdata:{}:data", domain, self.uuid.hyphenated()))?;
         con.del::<_, ()>(format!("{}:playerdata:{}:sharddata", domain, self.uuid.hyphenated()))?;
         con.del::<_, ()>(format!("{}:playerdata:{}:remotedata", domain, self.uuid.hyphenated()))?;
+        Ok(())
+    }
+
+    pub fn get_shard(&self, domain: &str, con: &mut redis::Connection) -> anyhow::Result<String> {
+        let shard: String = shard::get_shard(con, domain, &self.uuid)?;
+        Ok(shard)
+    }
+
+    pub fn set_shard(&self, domain: &str, con: &mut redis::Connection, shard: &str) -> anyhow::Result<()> {
+        shard::set_shard(con, domain, &self.uuid, shard)?;
+        Ok(())
+    }
+
+    pub fn reset_shard(&self, domain: &str, con: &mut redis::Connection) -> anyhow::Result<()> {
+        shard::reset_shard(con, domain, &self.uuid)?;
         Ok(())
     }
 
