@@ -90,4 +90,3 @@ const DUNGEONS: [DungeonCommandMapping; 51] = [
     DungeonCommandMapping {contentName: "aurora", shardName: Some("ring"), accessName: "DR3Access", finishedName: None, startDateName: None, durationDays: None, lastVisitName: None, fallbackContent: "ring", returnShardName: "ring"},
     DungeonCommandMapping {contentName: "rekkengulch", shardName: Some("ring"), accessName: "DR3Access", finishedName: None, startDateName: None, durationDays: None, lastVisitName: None, fallbackContent: "ring", returnShardName: "ring"},
 ];
-

@@ -32,4 +32,3 @@ pub fn iter_player_shards<'a>(con: &'a mut redis::Connection, domain: &'a str) -
     let iter: redis::Iter<'a, (String, String)> = con.hscan(locations_key)?;
     Ok(iter)
 }
-
