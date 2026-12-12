@@ -235,21 +235,30 @@ class TaskService:
                 listener(change)
         return entry
 
-    def match_labels(self, raw: str) -> tuple[list[str], bool]:
-        """Prefix-match comma separated labels. Returns (matched, any_failed)."""
+    def match_labels(self, raw: str) -> tuple[list[str], list[str]]:
+        """Prefix-match comma separated labels, each optionally after a #.
+        Returns (matched, the words that matched nothing). Empty pieces are skipped."""
         good: list[str] = []
-        failed = False
+        bad: list[str] = []
         active = self.store.labels()
-        for label in raw.strip().lower().split(","):
-            match = get_list_match(label.strip(), active)
+        for label in raw.split(","):
+            label = label.strip().removeprefix("#").strip()
+            if not label:
+                continue
+            match = get_list_match(label, active)
             if match is None:
-                failed = True
-            else:
+                bad.append(label)
+            elif match not in good:
                 good.append(match)
-        return good, failed
+        return good, bad
 
-    def labels_error(self) -> UserError:
-        return UserError(f"Labels must be one of: [{','.join(self.store.labels())}]")
+    def labels_error(self, bad: Sequence[str] = ()) -> UserError:
+        listed = f"Labels must be one of: [{','.join(self.store.labels())}]"
+        if not bad:
+            return UserError(listed)
+        names = ", ".join(f"`{b.replace('`', '')}`" for b in bad)
+        verb = "doesn't match a label" if len(bad) == 1 else "don't match any label"
+        return UserError(f"{names} {verb}. {listed}")
 
     # ------------------------------------------------------------------
     # Create

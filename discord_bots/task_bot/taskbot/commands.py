@@ -267,7 +267,8 @@ class CommandHandler:
                 if await session.handle_message(msg, responder):
                     return
             except EOFError:
-                self.sessions.remove(session)
+                if session in self.sessions:
+                    self.sessions.remove(session)
 
         part = msg.content.split(maxsplit=2)
         if not msg.content or len(part) < 1:
@@ -314,7 +315,7 @@ class CommandHandler:
 `{prefix} add [#label1,label2,...] <description>`
     Adds a new {single}
     To add labels, put a single # followed by a comma separated list of labels
-    Example: `~bug add #boss,plugin Kaul is broken again`
+    Example: `{prefix} add #boss,plugin Kaul is broken again`
     Labels must be one of: {labels}
     Alias: report
 
@@ -499,7 +500,7 @@ class CommandHandler:
     async def cmd_add(self, msg: IncomingMessage, args: str, responder: Responder) -> None:
         if not args:
             raise UserError('''How to submit a {single}:```
-{prefix} add [label] <description>
+{prefix} add [#label,...] <description>
 ```
 Example:```
 {prefix} add #quest Bihahiahihaaravi refuses to talk to me when I'm wearing a fedora
@@ -507,31 +508,39 @@ Example:```
 You can also attach an image to your message to include it in the {single}
 '''.format(prefix=self.prefix, single=self.single))
 
-        # The first word is labels if it starts with # and matches any; otherwise the whole text is the description
+        # A first word of # and labels is the labels. #123 (another entry, maybe with
+        # punctuation after it) and #, ## (a heading) are text
         part = args.split(maxsplit=1)
-        good_labels, failed = self.service.match_labels(part[0][1:]) if part[0][0] == "#" else ([], False)
-        if good_labels and failed:
-            raise self.service.labels_error()
-        description = part[1] if good_labels and len(part) > 1 else args
-        await self._create(msg, description, good_labels, responder)
+        good_labels: list[str] = []
+        description = args
+        tip = ""
+        if part[0].startswith("#") and not re.match("#+$|#[0-9]", part[0]):
+            good_labels, bad = self.service.match_labels(part[0])
+            if bad or not good_labels:
+                raise UserError(f"{self.service.labels_error(bad)}\nLabels go first, after a #: "
+                                f"`{self.prefix} add #quest,boss <description>`")
+            description = part[1] if len(part) > 1 else ""
+        elif part[0].lower() in self.store.labels():
+            tip = f" (labels go after a #, like `#{part[0].lower()}`)"
+        await self._create(msg, description, good_labels, responder, tip)
 
     async def report(self, msg: IncomingMessage, description: str, labels: str,
                      responder: Responder) -> None:
         # Labels and description are separate in slash command, don't need to parse labels from description
         good_labels: list[str] = []
         if labels.strip():
-            good_labels, failed = self.service.match_labels(labels)
-            if failed or not good_labels:
-                raise self.service.labels_error()
+            good_labels, bad = self.service.match_labels(labels)
+            if bad or not good_labels:
+                raise self.service.labels_error(bad)
         await self._create(msg, description, good_labels, responder)
 
     async def _create(self, msg: IncomingMessage, description: str, labels: list[str],
-                      responder: Responder) -> None:
+                      responder: Responder, tip: str = "") -> None:
         images = [make_image(url) for url in msg.attachments]
         entry = self.service.add(msg.actor(), description, labels, images)
         notes = await self.port.keep_images(entry.id) if images else []
         await self.port.sync_entry(entry.id)
-        await responder.send(f"#{entry.id} created successfully")
+        await responder.send(f"#{entry.id} created successfully{tip}")
         for note in notes:
             await responder.send(note)
 
@@ -568,9 +577,9 @@ For example:```
         elif operation == "label":
             if len(part) < 3:
                 raise UserError("You need to actually supply a new label")
-            labels, failed = self.service.match_labels(part[2])
-            if failed:
-                raise self.service.labels_error()
+            labels, bad = self.service.match_labels(part[2])
+            if bad or not labels:
+                raise self.service.labels_error(bad)
             value = labels
         elif operation == "image":
             if not msg.attachments:
@@ -646,6 +655,8 @@ For example:```
             await self._start_session(msg, pool, responder)
 
     async def _start_session(self, msg: IncomingMessage, entries: list[Entry], responder: Responder) -> None:
+        # One session per person: an older one would keep taking their replies
+        self.sessions = [s for s in self.sessions if s.author_id != msg.author_id]
         session = InteractiveSession(self, msg.author_id, [e.id for e in entries])
         self.sessions.append(session)
         await session.send_first_message(responder)
@@ -727,7 +738,7 @@ Available complexities: {complexities}'''.format(
         match_assigned = False
         for item in part:
             item = item.strip()
-            label_match = get_list_match(item, labels)
+            label_match = get_list_match(item.removeprefix("#"), labels)
             priority_match = get_list_match(item, priorities)
             complexity_match = get_list_match(item, complexities)
             if item.lower() == "assigned":
@@ -761,23 +772,23 @@ Available complexities: {complexities}'''.format(
             f"{len(spec.entries)} {self.plural} found matching labels={','.join(spec.labels)} "
             f"priorities={','.join(spec.priorities)} complexities={','.join(spec.complexities)}")
 
-    def dsearch_internal(self, search_terms: str, limit: int) -> tuple[list[Entry], int]:
-        part = search_terms.replace(",", " ").split()
-        if not search_terms or len(part) < 1:
-            raise UserError(f"Usage: {self.prefix} dsearch <search terms, count>")
-        terms: list[str] = []
-        for term in part:
-            try:
-                limit = int(term)
-            except ValueError:
-                terms.append(term.strip())
+    def dsearch_internal(self, search_terms: str, limit: int,
+                         limit_in_text: bool = True) -> tuple[list[Entry], int, list[str]]:
+        """Entries matching every word, the limit, and the words. With limit_in_text, a number
+        first or last, next to other words, is the limit; any other number is a word to search for."""
+        terms = search_terms.replace(",", " ").split()
+        if limit_in_text and len(terms) > 1:
+            if re.fullmatch("[0-9]+", terms[-1]):
+                limit = int(terms.pop())
+            elif re.fullmatch("[0-9]+", terms[0]):
+                limit = int(terms.pop(0))
         if not terms:
             raise UserError(f"Usage: {self.prefix} dsearch <search terms, count>")
-        return self.store.query(EntryQuery(status="open", terms=terms)), max(1, limit)
+        return self.store.query(EntryQuery(status="open", terms=terms)), max(1, limit), terms
 
     async def cmd_dsearch(self, msg: IncomingMessage, args: str, responder: Responder) -> None:
-        entries, limit = self.dsearch_internal(args, 15)
-        await responder.send(f"{len(entries)} {self.plural} found matching {args}")
+        entries, limit, terms = self.dsearch_internal(args, 15)
+        await responder.send(f"{len(entries)} {self.plural} found matching {' '.join(terms)}")
         await self.print_search_results(responder, entries, limit=limit, include_link=True)
 
     async def cmd_isearch(self, msg: IncomingMessage, args: str, responder: Responder) -> None:
