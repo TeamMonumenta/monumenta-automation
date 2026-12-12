@@ -25,6 +25,7 @@ _top_level = os.path.abspath(os.path.join(_file, '../'*_file_depth))
 
 sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "../../utility_code"))
 from lib_py3.lockout import LockoutException
+from lib_py3.lib_k8s import KubernetesWaitTimeout
 
 config = Config()
 
@@ -235,6 +236,12 @@ class AutomationBot(commands.Bot):
                 await channel_handler.handle_message(ctx, message)
             except LockoutException:
                 await channel_handler.display(ctx, 'There is a lockout preventing that action')
+            except KubernetesWaitTimeout as e:
+                # The message says what each shard is stuck on; the traceback adds nothing
+                logging.warning("%s", e)
+                await message.channel.send(message.author.mention)
+                for chunk in split_string(str(e)):
+                    await message.channel.send("```" + chunk + "```")
             except Exception as e:
                 await message.channel.send(message.author.mention)
                 await message.channel.send("**ERROR**: ```" + str(e) + "```")
