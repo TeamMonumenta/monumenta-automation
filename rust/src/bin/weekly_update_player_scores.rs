@@ -10,10 +10,67 @@ use rayon::prelude::*;
 use simplelog::*;
 use uuid::Uuid;
 
+use monumenta:dungeon_command_mapping::{DungeonCommandMapping, INSTANCES};
 use monumenta::player::Player;
 
 fn usage() {
     println!("Usage: weekly_update_player_scores path/to/directory");
+}
+
+fn update_instance(
+    mapping: &DungeonCommandMapping,
+    player: &mut Player,
+    player_shard: &String,
+    days_since_epoch: i32,
+) {
+    let old_content: String = if Some(content_data) = &player.contentdata {content_data.get_id()} else {""};
+    let mut player_content: String = player_content.clone();
+
+    if &player_content.is_empty() && player_shard == mapping.shard_name {
+        player_content = mapping.content_id;
+    }
+
+    if !mapping.instance_name.is_empty() && let Some(scores) = &mut player.scores {
+        // misc content already filtered out by instance_name not being empty
+
+        if let (Some(start_objective), Some(max_days_plugin)) = (mapping.start_date_name, mapping.duration_days) {
+            // Persistent dungeon/content; remaining objectives optional
+            if let Some(start) = scores.get(start_objective) {
+                let max_days: i32 = max_days_plugin + 7;
+                if *start != i32::MAX && days_since_epoch < *start {
+                    eprintln!(
+                        "Got dungeon {} start {} which is in the future! Current days since epoch: {}",
+                        start_objective, *start, days_since_epoch
+                    );
+                } else if *start == i32::MAX || days_since_epoch - *start >= max_days {
+                    /* Reset all specified objectives on expiration */
+                    scores.insert(start_objective.to_string(), 0);
+                    scores.insert(mapping.instance_name.to_string(), 0);
+                    if let Some(loot_room_name) = mapping.loot_room_name {scores.insert(loot_room_name.to_string(), 0);}
+                    if let Some(last_visit_name) = mapping.last_visit_name {scores.insert(last_visit_name.to_string(), 0);}
+                    player_content = mapping.fallback_content;
+                }
+            }
+        } else {
+            // Overworld/quest/ephemeral content (misc already filtered out); reset every week
+            scores.insert(mapping.instance_name.to_string(), 0);
+            // LootRoom* objectives intentionally? not reset - strikes can use them to give loot when you exit I think?
+            // LastVisit scores not used by strikes/bosses/etc (afaik), but do get reset for overworld instance tracking
+            if let Some(last_visit_name) = mapping.last_visit_name {scores.insert(last_visit_name.to_string(), 0);}
+            // Also kick the player back to the fallback content when resetting this
+            player_content = mapping.fallback_content;
+        }
+    } else if !mapping.instance_name.is_empty() && player_content == mapping.content_id {
+        // Player has no scores and should be moved to fallback content
+        player_content = mapping.fallback_content;
+    }
+
+    if old_content != player_content {
+        // Content needs to be updated
+        let mut content_data: ContentData = ContentData::new();
+        content_data.set_id(&content);
+        player.contentdata = Some(content_data);
+    }
 }
 
 fn update_instance_scores(
@@ -139,6 +196,13 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
         ("Guild", "InstanceGuildplots"),
     ]);
     
+    /* Reset dungeon scores if their StartDate is more than old enough for them to expire */
+    // TODO Need to get the player's actual shard, reduce it to the base shard name
+    let player_shard: String = "valley-3".to_string();
+    for instance_mapping in INSTANCES {
+        update_instance(instance_mapping, player, player_shard, days_since_epoch);
+    }
+
     if let Some(scores) = &mut player.scores {
         for objective in scores_to_remove {
             scores.remove(objective);
@@ -172,46 +236,10 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
             }
         }
 
-        /* Reset dungeon scores if their StartDate is more than old enough for them to expire */
-        update_instance_scores(scores, days_since_epoch, "StartDateTutorial", 14, &["InstanceTutorial"]);
-
-        update_instance_scores(scores, days_since_epoch, "StartDateLabs", 28, &["InstanceLabs", "LootroomLabs"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateWhite", 28, &["InstanceWhite", "LootroomWhite"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateOrange", 28, &["InstanceOrange", "LootroomOrange"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateMagenta", 28, &["InstanceMagenta", "LootroomMagenta"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateLightBlue", 28, &["InstanceLightBlue", "LootroomLightBlue"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateYellow", 28, &["InstanceYellow", "LootroomYellow"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateWillows", 28, &["InstanceWillows", "LootroomWillows"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateReverie", 28, &["InstanceReverie", "LootroomReverie"]);
-
-        update_instance_scores(scores, days_since_epoch, "StartDateLime", 28, &["InstanceLime", "LootroomLime"]);
-        update_instance_scores(scores, days_since_epoch, "StartDatePink", 28, &["InstancePink", "LootroomPink"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateGray", 28, &["InstanceGray", "LootroomGray"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateLightGray", 28, &["InstanceLightGray", "LootroomLightGray"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateCyan", 28, &["InstanceCyan", "LootroomCyan"]);
-        update_instance_scores(scores, days_since_epoch, "StartDatePurple", 28, &["InstancePurple", "LootroomPurple"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateTeal", 28, &["InstanceTeal", "LootroomTeal"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateShifting", 28, &["InstanceShifting", "LootroomShifting"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateForum", 28, &["InstanceForum", "LootroomForum"]);
-
-        update_instance_scores(scores, days_since_epoch, "StartDateSKT", 14, &["InstanceSKT", "LootroomSKT"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateBlue", 28, &["InstanceBlue", "LootroomBlue"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateBrown", 28, &["InstanceBrown", "LootroomBrown"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateHexfall", 28, &["InstanceHexfall", "LootroomHexfall"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateIndigo", 28, &["InstanceIndigo", "LootroomIndigo"]);
-        update_instance_scores(scores, days_since_epoch, "StartDateFortune", 28, &["InstanceFortune", "LootroomFortune"]);
-
         /* DelveDungeon score also resets as if it was a dungeon score */
         update_instance_scores(scores, days_since_epoch, "DelveStartDate", 28, &["DelveDungeon"]);
 
         /* These scores are always reset to 0 */
-        scores.remove("InstanceValley");
-        scores.remove("InstanceIsles");
-        scores.remove("InstanceRing");
-        scores.remove("LastVisitValley");
-        scores.remove("LastVisitIsles");
-        scores.remove("LastVisitRing");
-        scores.remove("InstanceCorridors");
         // Sanctum & Verdant
         scores.remove("R1Access"); // we're getting rid of this score entirely
         scores.remove("InstanceSanctum");
@@ -221,16 +249,8 @@ fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
         scores.remove("InstanceKoal");
         // Remorse & Mist
         scores.remove("R2Access");
-        scores.remove("InstanceDepths");
         scores.remove("InstanceMist");
         scores.remove("InstanceRemorse");
-        scores.remove("InstanceRush");
-        // Ring scores
-        scores.remove("DR3Access");
-        scores.remove("InstanceGallery");
-        scores.remove("InstancePortal");
-        scores.remove("InstanceRuin");
-        scores.remove("InstanceZenith");
 
         fix_total_level(scores);
     }
