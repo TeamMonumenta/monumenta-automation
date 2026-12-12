@@ -15,15 +15,15 @@ fn usage() {
     println!(
         "Usage: content_utils 'redis://127.0.0.1/' <domain> bulk_transfer <comma_separated_sources> <comma_separated_destinations> <description>"
     );
-    println!("Usage: content_utils 'redis://127.0.0.1/' <domain> reset <player_name>");
+    println!("Usage: content_utils 'redis://127.0.0.1/' <domain> reset <player_name> <description>");
     println!("");
     println!("Example: content_utils 'redis://127.0.0.1/' play get NickNackGus");
     println!("Example: content_utils 'redis://127.0.0.1/' play histogram");
-    println!("Example: content_utils 'redis://127.0.0.1/' play transfer NickNackGus valley 'build is offline'");
+    println!("Example: content_utils 'redis://127.0.0.1/' play transfer NickNackGus valley Build is offline");
     println!(
-        "Example: content_utils 'redis://127.0.0.1/' play bulk_transfer plots,playerplots,guildplots valley 'Plots are down for maintenance'"
+        "Example: content_utils 'redis://127.0.0.1/' play bulk_transfer plots,playerplots,guildplots valley Plots are down for maintenance"
     );
-    println!("Usage: content_utils 'redis://127.0.0.1/' play reset NickNackGus 'Testing the tutorial'");
+    println!("Usage: content_utils 'redis://127.0.0.1/' play reset NickNackGus Testing the tutorial");
 }
 
 fn main() -> anyhow::Result<()> {
@@ -65,10 +65,10 @@ fn get(con: &mut redis::Connection, domain: &str, args: &mut Vec<String>) -> any
     let uuid_str: String = con.hget("name2uuid", &player_name)?;
     let uuid: Uuid = Uuid::parse_str(&uuid_str).unwrap();
     let mut player = Player::new(uuid);
-    player.load_redis_contentdata(&domain, con)?;
+    let _ = player.load_redis_contentdata(&domain, con)?;
 
-    if let Some(contentData) = &player.contentdata {
-        println!("The content for {} is {}", player_name, &contentData.get_id());
+    if let Some(content_data) = &player.contentdata {
+        println!("The content for {} is {}", player_name, &content_data.get_id());
     } else {
         println!("The content for {} is not_set", player_name);
     }
@@ -85,10 +85,10 @@ fn histogram(con: &mut redis::Connection, domain: &str, args: &mut [String]) -> 
     println!("Histogram:");
     let mut total_players: usize = 0;
     let mut player_counts: BTreeMap<String, usize> = BTreeMap::new();
-    for (uuid, player) in Player::get_redis_players(&domain, con)?.iter_mut() {
+    for (_, player) in Player::get_redis_players(&domain, con)?.iter_mut() {
         total_players += 1;
-        &player.load_redis_contentdata(&domain, con)?;
-        let content: String = if let Some(contentData) = &player.contentdata {contentData.get_id()} else {"not_set".to_string()};
+        let _ = &player.load_redis_contentdata(&domain, con)?;
+        let content: String = if let Some(content_data) = &player.contentdata {content_data.get_id()} else {"not_set".to_string()};
 
         match player_counts.get(&content) {
             Some(&old_count) => {
@@ -152,7 +152,7 @@ fn histogram_len(count: usize) -> usize {
 }
 
 fn transfer(con: &mut redis::Connection, domain: &str, args: &mut Vec<String>) -> anyhow::Result<()> {
-    if args.len() != 3 {
+    if args.len() < 3 {
         usage();
         return Ok(());
     }
@@ -161,14 +161,14 @@ fn transfer(con: &mut redis::Connection, domain: &str, args: &mut Vec<String>) -
     let uuid_str: String = con.hget("name2uuid", &player_name)?;
     let uuid: Uuid = Uuid::parse_str(&uuid_str).unwrap();
     let content: String = args.remove(0);
-    let history = args.remove(0);
+    let history = args.join(" ");
 
-    let mut contentData: ContentData = ContentData::new();
-    contentData.set_id(&content);
+    let mut content_data: ContentData = ContentData::new();
+    content_data.set_id(&content);
 
     let mut player = Player::new(uuid);
-    player.load_redis(&domain, con)?;
-    player.contentdata = Some(contentData);
+    let _ = player.load_redis(&domain, con)?;
+    player.contentdata = Some(content_data);
     player.update_history(&history);
     player.save_redis(&domain, con)?;
 
@@ -178,7 +178,7 @@ fn transfer(con: &mut redis::Connection, domain: &str, args: &mut Vec<String>) -
 }
 
 fn bulk_transfer(con: &mut redis::Connection, domain: &String, args: &mut Vec<String>) -> anyhow::Result<()> {
-    if args.len() != 2 {
+    if args.len() < 2 {
         usage();
         return Ok(());
     }
@@ -200,23 +200,26 @@ fn bulk_transfer(con: &mut redis::Connection, domain: &String, args: &mut Vec<St
         to_multi_content_vec.push(to_content);
     }
 
-    let history = args.remove(0);
+    let history = args.join(" ");
 
     println!("Transferring...");
     let mut transferred: usize = 0;
     let mut to_index: usize = 0;
-    for (uuid, player) in Player::get_redis_players(&domain, con)?.iter_mut() {
-        &player.load_redis(domain, con)?;
-        let from_content: String = if let Some(contentData) = &player.contentdata {contentData.get_id()} else {"not_set".to_string()};
+    for (_, player) in Player::get_redis_players(&domain, con)?.iter_mut() {
+        let _ = &player.load_redis_contentdata(domain, con)?;
+        let from_content: String = if let Some(content_data) = &player.contentdata {content_data.get_id()} else {"not_set".to_string()};
 
         if from_multi_content.contains(&from_content) {
             let to_content: &String = to_multi_content_vec.get(to_index).unwrap();
             to_index = (to_index + 1) % to_multi_content_vec.len();
-            let mut contentData: ContentData = ContentData::new();
-            contentData.set_id(&to_content);
-            player.contentdata = Some(contentData);
+            let mut content_data: ContentData = ContentData::new();
+            content_data.set_id(&to_content);
+
+            let _ = &player.load_redis(domain, con)?;
+            player.contentdata = Some(content_data);
             player.update_history(&history);
             player.save_redis(&domain, con)?;
+            transferred += 1;
         }
     }
     println!("Transferred {} players", transferred);
@@ -225,7 +228,7 @@ fn bulk_transfer(con: &mut redis::Connection, domain: &String, args: &mut Vec<St
 }
 
 fn reset(con: &mut redis::Connection, domain: &String, args: &mut Vec<String>) -> anyhow::Result<()> {
-    if args.len() != 2 {
+    if args.len() < 2 {
         usage();
         return Ok(());
     }
@@ -233,14 +236,14 @@ fn reset(con: &mut redis::Connection, domain: &String, args: &mut Vec<String>) -
     let player_name = args.remove(0);
     let uuid_str: String = con.hget("name2uuid", &player_name)?;
     let uuid: Uuid = Uuid::parse_str(&uuid_str).unwrap();
-    let history = args.remove(0);
+    let history = args.join(" ");
 
-    let mut contentData: ContentData = ContentData::new();
+    let content_data: ContentData = ContentData::new();
     // Content ID intentionally not set
 
     let mut player = Player::new(uuid);
-    player.load_redis(&domain, con)?;
-    player.contentdata = Some(contentData);
+    let _ = player.load_redis(&domain, con)?;
+    player.contentdata = Some(content_data);
     player.update_history(&history);
     player.save_redis(&domain, con)?;
 
