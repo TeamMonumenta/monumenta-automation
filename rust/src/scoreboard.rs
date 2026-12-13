@@ -137,9 +137,9 @@ impl Scoreboard {
             objectives: HashMap::new(),
         };
 
-        for (_, player) in Player::get_redis_players(domain, con)?.iter_mut() {
-            player.load_redis_scores(domain, con)?;
-            player.load_redis_player_data(domain, con)?;
+        Player::iter_mut_redis_players(domain, con, |borrowed_domain, borrowed_con, _, player| {
+            player.load_redis_scores(borrowed_domain, borrowed_con)?;
+            player.load_redis_player_data(borrowed_domain, borrowed_con)?;
 
             if let Some(scores) = &mut player.scores
                 && let Some(playername) = &player.name
@@ -162,9 +162,10 @@ impl Scoreboard {
                             locked: false,
                         },
                     );
-                }
-            }
-        }
+                };
+            };
+            Ok(())
+        })?;
         Ok(scoreboard)
     }
 

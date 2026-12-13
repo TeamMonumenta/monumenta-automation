@@ -133,6 +133,30 @@ impl Player {
         Ok(uuid.iter().map(|uuid| (*uuid, Player::new(*uuid))).collect())
     }
 
+    /*
+     * The func method signature is func(domain: &str, con: &mut redis::Connection, player_uuid: Uuid, player: Player) -> anyhow::Result<()>
+     * It is not possible to pass the domain or connection to func directly; it must be passed
+     * through iter_mut_redis_players in order to satisfy the borrow checker
+     */
+    pub fn iter_mut_redis_players<F>(domain: &str, con: &mut redis::Connection, mut func: F) -> anyhow::Result<()>
+        where F: FnMut(&str, &mut redis::Connection, Uuid, &mut Player) -> anyhow::Result<()>
+    {
+        // Note: scan_match would technically work without storing keys in memory, but would
+        // make the borrow checker unhappy; can't use it in the iterator and the consumer capture at the same time
+        let keys: Vec<String> = con.keys(format!("{}:playerdata:*:data", domain))?;
+        for key in keys {
+            let split: Vec<&str> = key.split(":").collect();
+            if split.len() >= 3 {
+                let uuid: Uuid = Uuid::parse_str(split[2])?;
+                let mut player: Player = Player::new(uuid);
+                func(domain, con, uuid, &mut player)?;
+            } else {
+                warn!("Found unrecognized player data key: {}", key);
+            }
+        }
+        Ok(())
+    }
+
     pub fn load_world(&mut self, world: &World) -> anyhow::Result<()> {
         self.load_world_player_data(world)?;
         self.load_world_advancements(world)?;
