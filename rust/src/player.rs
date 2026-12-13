@@ -118,6 +118,11 @@ impl Player {
         })
     }
 
+    pub fn get_name(uuid: &Uuid, con: &mut redis::Connection) -> anyhow::Result<String> {
+        let player_name: String = con.hget("name2uuid", uuid.hyphenated().to_string())?;
+        Ok(player_name)
+    }
+
     pub fn get_redis_players(domain: &str, con: &mut redis::Connection) -> anyhow::Result<HashMap<Uuid, Player>> {
         let mut uuid: HashSet<Uuid> = HashSet::new();
 
