@@ -59,11 +59,11 @@ fn main() -> anyhow::Result<()> {
     let mut con: redis::Connection = client.get_connection()?;
 
     println!("Incrementing player start dates by {}", amount);
-    for (uuid, player) in Player::get_redis_players(&domain, &mut con)?.iter_mut() {
-        if let Err(err) = increment_player_start_dates(&mut con, &domain, player, amount, &history) {
+    Player::iter_mut_redis_players(&domain, &mut con, |borrowed_domain, borrowed_con, uuid, player| {
+        if let Err(err) = increment_player_start_dates(borrowed_con, borrowed_domain, player, amount, &history) {
             warn!("Player {} failed - their StartDate scores will not be updated: {}", uuid, err);
         }
-    }
-
+        Ok(())
+    });
     Ok(())
 }
