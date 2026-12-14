@@ -6,31 +6,25 @@ use std::{
 
 use anyhow::{self, bail};
 use chrono::prelude::*;
-//use rayon::prelude::*;
+use rayon::prelude::*;
 use simplelog::*;
 use uuid::Uuid;
 
 use monumenta::contentdata::ContentData;
 use monumenta::dungeon_command_mapping::{DungeonCommandMapping, INSTANCES};
 use monumenta::player::Player;
-use monumenta::shard::get_base_name;
 
 fn usage() {
-    println!("Usage: weekly_update_player_scores 'redis://127.0.0.1/' path/to/directory");
+    println!("Usage: weekly_update_player_scores path/to/directory");
 }
 
 fn update_instance(
     mapping: &DungeonCommandMapping,
     player: &mut Player,
-    player_shard: &String,
     days_since_epoch: i32,
 ) {
     let old_content: String = if let Some(content_data) = &player.contentdata {content_data.get_id()} else {"".to_string()};
     let mut player_content: String = old_content.clone();
-
-    if player_content.is_empty() && player_shard == mapping.shard_name {
-        player_content = mapping.content_id.to_string();
-    }
 
     if !mapping.instance_name.is_empty() && let Some(scores) = &mut player.scores {
         // misc content already filtered out by instance_name not being empty
@@ -133,7 +127,7 @@ fn fix_total_level(scores: &mut HashMap<String, i32>) {
     scores.insert("TotalLevel".to_string(), CorrectedLevel);
 }
 
-fn update_player_scores(con: &mut redis::Connection, player: &mut Player, days_since_epoch: i32) {
+fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
     /*
         all of these scores are 100% unused
      */
@@ -213,15 +207,8 @@ fn update_player_scores(con: &mut redis::Connection, player: &mut Player, days_s
     ]);
     
     /* Reset dungeon scores if their StartDate is more than old enough for them to expire */
-    // TODO Once every player has content data set, and it no longer gets cleared, the shard check can be removed.
-    // That will allow parallel compute again.
-    let player_shard: String = match player.get_shard("play", con) {
-        Ok(shard) => {shard},
-        _ => {"uhoh".to_string()}, // TODO Need to figure out an actual solution for this here
-    };
-    let base_shard: String = get_base_name(&player_shard).unwrap_or(player_shard.clone());
     for instance_mapping in INSTANCES {
-        update_instance(&instance_mapping, player, &base_shard, days_since_epoch);
+        update_instance(&instance_mapping, player, days_since_epoch);
     }
 
     if let Some(scores) = &mut player.scores {
@@ -295,10 +282,6 @@ fn main() -> anyhow::Result<()> {
 
     args.remove(0);
 
-    let redis_uri = args.remove(0);
-    let client = redis::Client::open(redis_uri)?;
-    let mut con: redis::Connection = client.get_connection()?;
-
     // Get the path to the project_epic directory
     let basedir = args.remove(0);
     let basedir = Path::new(&basedir);
@@ -330,13 +313,12 @@ fn main() -> anyhow::Result<()> {
     let start = Utc::now().time(); // START
     let days_since_epoch: i32 = (Utc::now() - Utc.timestamp_nanos(0)).num_days() as i32;
 
-    // TODO This can be par_iter() again once the call to redis for the players' shards is removed
-    uuids.iter().for_each(|uuid| {
+    uuids.par_iter().for_each(|uuid| {
         let mut player = Player::new(*uuid);
         player.load_dir(basedirpath).unwrap();
 
         player.update_history("Weekly update");
-        update_player_scores(&mut con, &mut player, days_since_epoch);
+        update_player_scores(&mut player, days_since_epoch);
 
         /* Remove all the per-shard data */
         if let Some(sharddata) = &mut player.sharddata {
