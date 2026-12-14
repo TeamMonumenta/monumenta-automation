@@ -522,11 +522,16 @@ impl Player {
     }
 
     fn save_redis_stats(&self, domain: &str, con: &mut redis::Connection) -> anyhow::Result<()> {
+        let key = format!("{}:playerdata:{}:stats", domain, self.uuid.hyphenated());
         if let Some(stats) = &self.stats {
-            con.lpush::<_, _, ()>(
-                format!("{}:playerdata:{}:stats", domain, self.uuid.hyphenated()),
-                stats.to_string(),
-            )?;
+            con.lpush::<_, _, ()>(key, stats.to_string())?;
+        } else {
+            // No stats in this save (e.g. one from before stats were stored): push the current stats again, if
+            // there are any, so the stats list stays lined up with the others
+            let current: Option<String> = con.lindex(&key, 0)?;
+            if let Some(current) = current {
+                con.lpush::<_, _, ()>(key, current)?;
+            }
         }
         Ok(())
     }
