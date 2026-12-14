@@ -37,22 +37,32 @@ fn update_instance(
 
         if let (Some(start_objective), Some(max_days_plugin)) = (mapping.start_date_name, mapping.duration_days) {
             // Persistent dungeon/content; remaining objectives optional
-            if let Some(start) = scores.get(start_objective) {
-                let max_days: i32 = max_days_plugin + 7;
-                if *start != i32::MAX && days_since_epoch < *start {
-                    eprintln!(
-                        "Got dungeon {} start {} which is in the future! Current days since epoch: {}",
-                        start_objective, *start, days_since_epoch
-                    );
-                } else if *start == i32::MAX || days_since_epoch - *start >= max_days {
-                    /* Reset all specified objectives on expiration */
-                    scores.insert(start_objective.to_string(), 0);
-                    scores.insert(mapping.instance_name.to_string(), 0);
-                    if let Some(loot_room_name) = mapping.loot_room_name {scores.insert(loot_room_name.to_string(), 0);}
-                    if let Some(last_visit_name) = mapping.last_visit_name {scores.insert(last_visit_name.to_string(), 0);}
-                    if player_content == mapping.content_id {
-                        player_content = mapping.fallback_content.to_string();
-                    }
+            let mut do_reset_scores = false;
+            match scores.get(start_objective) {
+                Some(start) => {
+                    let max_days: i32 = max_days_plugin + 7;
+                    if *start != i32::MAX && days_since_epoch < *start {
+                        eprintln!(
+                            "Got dungeon {} start {} which is in the future! Current days since epoch: {}",
+                            start_objective, *start, days_since_epoch
+                        );
+                    } else if *start == 0 || *start == i32::MAX || days_since_epoch - *start >= max_days {
+                        do_reset_scores = true;
+                    };
+                },
+                None => {
+                    // Treat as 0, assume an instance score exists without a start date score
+                    do_reset_scores = true;
+                },
+            };
+            if do_reset_scores {
+                /* Reset all specified objectives on expiration */
+                scores.insert(start_objective.to_string(), 0);
+                scores.insert(mapping.instance_name.to_string(), 0);
+                if let Some(loot_room_name) = mapping.loot_room_name {scores.insert(loot_room_name.to_string(), 0);}
+                if let Some(last_visit_name) = mapping.last_visit_name {scores.insert(last_visit_name.to_string(), 0);}
+                if player_content == mapping.content_id {
+                    player_content = mapping.fallback_content.to_string();
                 }
             }
         } else {
