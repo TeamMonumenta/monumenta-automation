@@ -77,6 +77,7 @@ class StatFileManager():
         self._root_folder = root_folder
         self.output_folder = output_folder
         self._first_iter = True
+        self._unreadable = set()
 
 
     def scan(self):
@@ -221,6 +222,9 @@ class StatFileManager():
                 print(f'{len(paths)} files with {version_name}, for example {paths[0]}', flush=True)
             sys.exit(f'Found stats files that are not on the newest DataVersion {newest}. '
                      'Run /monumenta upgradeplayerstats on every shard first.')
+        if self._unreadable:
+            sys.exit(f'Found {len(self._unreadable)} stats files that could not be read (listed above). '
+                     'Fix or remove them first.')
         print(f'All stats files are on DataVersion {newest}', flush=True)
 
 
@@ -241,9 +245,10 @@ class StatFileManager():
                         stat_data = json.load(fp)
                         yield (stat_path, stat_data)
                 except (UnicodeDecodeError, JSONDecodeError):
-                    if self._first_iter:
+                    if stat_path not in self._unreadable:
+                        self._unreadable.add(stat_path)
                         blank_current_line()
-                        print(f'Could not read {stat_path}')
+                        print(f'Could not read {stat_path}', flush=True)
                     continue
             self._first_iter = False
 
