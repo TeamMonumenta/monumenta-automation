@@ -66,7 +66,7 @@ def read_users(path, earliest):
         if registered < earliest:
             implausible += 1
             registered = None
-        users[int(user_id)] = {"uuid": uuid, "name": name, "registered": registered}
+        users[int(user_id)] = {"uuid": uuid.lower(), "name": name, "registered": registered}
     print(f"Read {len(users)} plan_users rows; {implausible} with a registration time before --earliest, ignored")
     return users
 
