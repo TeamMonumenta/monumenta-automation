@@ -26,7 +26,8 @@ Outputs, any combination:
     --json FILE       every player: name, first_seen, last_join, last_seen, playtime
     --sql FILE        INSERTs for the PlayerDates table (player_uuid, start_date, last_join_date)
     --stats-dir DIR   raise minecraft:play_time (ticks) in stats files <uuid>.json to Plan's
-                      playtime where Plan's is higher; files are rewritten in place. Meant for
+                      playtime where Plan's is higher, and create a file holding only that for
+                      players with playtime and no file; files are rewritten in place. Meant for
                       the merged, network-wide stats, not a running shard's own stats folder
 """
 
@@ -174,28 +175,51 @@ def write_sql(players, path, batch=1000):
     print(f"Wrote {len(uuids)} rows of PlayerDates to {path}")
 
 
+def write_json(path, data):
+    """Replaces path with data, keeping its permissions if it exists"""
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    if os.path.exists(path):
+        shutil.copystat(path, path + ".tmp")
+    os.replace(path + ".tmp", path)
+
+
 def raise_stats_playtime(players, stats_dir):
-    raised = unchanged = missing = 0
+    raised = unchanged = 0
+    missing = []
+    data_version = None
     for uuid, player in sorted(players.items()):
         path = os.path.join(stats_dir, uuid + ".json")
         if not os.path.exists(path):
-            missing += 1
+            missing.append(uuid)
             continue
         with open(path, encoding="utf-8") as f:
             stats = json.load(f)
+        data_version = max(data_version or 0, stats.get("DataVersion", 0))
         custom = stats.setdefault("stats", {}).setdefault("minecraft:custom", {})
         plan_ticks = player["playtime"] * 20
         if custom.get("minecraft:play_time", 0) >= plan_ticks:
             unchanged += 1
             continue
         custom["minecraft:play_time"] = plan_ticks
-        with open(path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(stats, f)
-        shutil.copystat(path, path + ".tmp")
-        os.replace(path + ".tmp", path)
+        write_json(path, stats)
         raised += 1
-    print(f"Stats play_time: raised to Plan's in {raised} files, already as high in {unchanged}, "
-          f"no stats file for {missing} players")
+
+    # Plan players with no stats file get one holding only their playtime
+    created = no_playtime = 0
+    for uuid in missing:
+        if players[uuid]["playtime"] <= 0:
+            no_playtime += 1
+            continue
+        if data_version is None:
+            sys.exit(f"No stats files in {stats_dir} to take a DataVersion from")
+        stats = {"stats": {"minecraft:custom": {"minecraft:play_time": players[uuid]["playtime"] * 20}},
+                 "DataVersion": data_version}
+        write_json(os.path.join(stats_dir, uuid + ".json"), stats)
+        created += 1
+    print(f"Stats play_time: raised to Plan's in {raised} files, already as high in {unchanged}; "
+          f"{created} files created with only Plan's playtime, {no_playtime} players with no stats file "
+          "and no playtime skipped")
 
 
 def main():
