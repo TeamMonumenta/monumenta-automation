@@ -9,15 +9,15 @@ Sessions still open are only stored when the player leaves, so export after Plan
 shutdown. Export the two tables as tab-separated text, and the row counts to check them against:
 
     kubectl -n play exec deploy/mysql -- sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -B plan \\
-        -e "SELECT id, uuid, registered, name FROM plan_users"' > plan_users.tsv
+        -e "SELECT id, uuid, registered, name FROM plan_users"; sleep 30' > plan_users.tsv
     kubectl -n play exec deploy/mysql -- sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -B --quick plan \\
-        -e "SELECT user_id, session_start, session_end FROM plan_sessions ORDER BY user_id, session_start"' \\
+        -e "SELECT user_id, session_start, session_end FROM plan_sessions ORDER BY user_id, session_start"; sleep 30' \\
         > plan_sessions.tsv
     kubectl -n play exec deploy/mysql -- sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -B plan \\
         -e "SELECT (SELECT COUNT(*) FROM plan_users), (SELECT COUNT(*) FROM plan_sessions)"'
 
 The script prints how many rows it read; they must equal the two counts, or the export was cut
-short. Plan's times are milliseconds since the epoch; everything written here is in seconds.
+short. (kubectl exec can drop the end of the output when the command exits; the sleep lets it drain.) Plan's times are milliseconds since the epoch; everything written here is in seconds.
 
 Plan takes `registered` from the server's first-played time where it can, so it can predate Plan
 itself; values before --earliest (or 0) are ignored and counted.
