@@ -17,6 +17,7 @@ spec:
       labels:
         app: chat-logger
     spec:
+      priorityClassName: monumenta-play
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -56,9 +57,10 @@ spec:
         #- name: CHAT_LOGGER_DEBUG
         #  value: "1"
         resources:
-          limits:
-            cpu: 100m
-            memory: 32Mi
+          # Steady 30-31 MiB working set (10 days to 2026-12-05).
           requests:
             cpu: 10m
-            memory: 16Mi
+            memory: 64Mi
+          limits:
+            cpu: 100m
+            memory: 256Mi

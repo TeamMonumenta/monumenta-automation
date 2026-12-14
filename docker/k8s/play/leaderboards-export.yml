@@ -33,6 +33,7 @@ spec:
               hostPath:
                 type: Directory
                 path: /nfs/play/leaderboards
+          priorityClassName: monumenta-play-maint
           restartPolicy: Never
           containers:
             - name: automation-bot

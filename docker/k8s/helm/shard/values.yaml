@@ -94,6 +94,10 @@ cpuLimits: "2"
 # CPU ActiveProcessorCount - number of cpu threads this shard can see
 cpuActiveProcessorCount: 2
 
+# From docker/k8s/priority-classes.yml. Set per namespace in
+# shard_deployment_tool_config.yaml.
+priorityClassName: "monumenta-play"
+
 # Which domain the shard sends exception reports to
 # This exists solely for the build shard to send exception reports to the build server, everything else should be in the same domain
 # null gets defaulted to the namespace

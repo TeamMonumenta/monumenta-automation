@@ -63,6 +63,7 @@ spec:
        labels:
          app: maven
     spec:
+      priorityClassName: monumenta-infra
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -83,6 +84,14 @@ spec:
         env:
         - name: JAVA_TOOL_OPTIONS
           value: "-XX:-UseBASE64Intrinsics"
+        resources:
+          # Peak 497 MiB working set (10 days to 2026-12-05). JVM, so the limit leaves heap room.
+          requests:
+            cpu: 100m
+            memory: 576Mi
+          limits:
+            cpu: "2"
+            memory: 1536Mi
         ports:
         - containerPort: 8080
         volumeMounts:

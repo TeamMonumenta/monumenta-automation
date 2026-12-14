@@ -179,6 +179,12 @@ shards:
     yellow: /home/epic/play/m17/yellow/
     zenith: /home/epic/play/m17/zenith/
     zenith-2: /home/epic/play/m17/zenith-2/
+    zenith-3: /home/epic/play/m17/zenith-3/
+    zenith-4: /home/epic/play/m17/zenith-4/
+    zenith-5: /home/epic/play/m17/zenith-5/
+    zenith-6: /home/epic/play/m17/zenith-6/
+    zenith-7: /home/epic/play/m17/zenith-7/
+    zenith-8: /home/epic/play/m17/zenith-8/
 
 heartbeat_free_shards:
     - purgatory

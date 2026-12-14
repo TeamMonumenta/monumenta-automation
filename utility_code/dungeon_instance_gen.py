@@ -127,13 +127,13 @@ if __name__ == '__main__':
                 "world": [
                     "blue",
                 ],
-                "objective":"D12Access"
+                "objective":"InstanceBlue"
             },
             "brown": {
                 "world": [
                     "brown",
                 ],
-                "objective":"D13Access"
+                "objective":"InstanceBrown"
             },
             "willows": {
                 "world": [
@@ -198,37 +198,37 @@ if __name__ == '__main__':
                     "gallery",
                     "marina",
                 ],
-                "objective":"DGAccess"
+                "objective":"InstanceGallery"
             },
             "hexfall": {
                 "world": [
                     "hexfall",
                 ],
-                "objective":"DHFAccess"
+                "objective":"InstanceHexfall"
             },
             "skt": {
                 "world": [
                     "SKT",
                 ],
-                "objective":"DSKTAccess"
+                "objective":"InstanceSKT"
             },
             "indigo": {
                 "world": [
                     "indigo",
                 ],
-                "objective":"DIAccess"
+                "objective":"InstanceIndigo"
             },
             "fortune": {
                 "world": [
                     "fortune",
                 ],
-                "objective":"DWFAccess"
+                "objective":"InstanceFortune"
             },
             "zenith": {
                 "world": [
                     "zenith",
                 ],
-                "objective":"DCZAccess"
+                "objective":"InstanceZenith"
             },
         },
 

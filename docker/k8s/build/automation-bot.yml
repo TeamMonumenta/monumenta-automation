@@ -25,6 +25,7 @@ rules:
       # TODO: Don't need this?
       - pods
     verbs:
+      - get
       - list
       - patch
       # TODO: Don't need this?
@@ -69,6 +70,7 @@ spec:
       labels:
         app: automation-bot
     spec:
+      priorityClassName: monumenta-build
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:

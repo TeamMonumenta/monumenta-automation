@@ -43,6 +43,7 @@ spec:
       labels:
         app: velocity-18
     spec:
+      priorityClassName: monumenta-play
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -79,6 +80,8 @@ spec:
         env:
         - name: "JAVA_MEM"
           value: "1G"
+        - name: "JAVA_CODE_CACHE"
+          value: "128M"
         - name: "JAVA_META_MEM"
           value: "256M"
         - name: "JAVA_JAR"
@@ -127,11 +130,15 @@ spec:
         - name: nfs-scratch
           mountPath: /home/epic/5_SCRATCH
         resources:
+          # Hugepages: JAVA_MEM + JAVA_MEM/64 + JAVA_MEM/256 + JAVA_CODE_CACHE + 64
+          #   = 1024 + 16 + 4 + 128 + 64 = 1236Mi, + 256Mi margin for the play proxies
+          # Memory: peak 1.9 GiB working set (10 days to 2026-12-05) with the 1G heap in normal memory,
+          # from -XX:+UseTransparentHugePages before this image; ~0.9 GiB without it.
           limits:
             cpu: "8"
-            memory: 2608Mi
-            hugepages-2Mi: 4608Mi
+            memory: 2Gi
+            hugepages-2Mi: 1492Mi
           requests:
             cpu: "1"
-            memory: 2608Mi
-            hugepages-2Mi: 4608Mi
+            memory: 1024Mi
+            hugepages-2Mi: 1492Mi

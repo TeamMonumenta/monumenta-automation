@@ -36,9 +36,18 @@ spec:
             hostPath:
               type: Directory
               path: /nfs/build/m18/bungee/plugins/BungeeDisplay
+          priorityClassName: monumenta-build
           containers:
           - name: cron-automated-restart
             image: ghcr.io/teammonumenta/monumenta-automation/monumenta-automation-bot
+            resources:
+              # Same job as play's. Didn't run here in the 10 days to 2026-12-05.
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                cpu: "2"
+                memory: 2Gi
             tty: false
             stdin: false
             args:

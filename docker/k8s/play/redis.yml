@@ -22,6 +22,8 @@ kind: Deployment
 metadata:
   name: redis
   namespace: play
+  labels:
+    app: redis
 spec:
   selector:
     matchLabels:
@@ -33,6 +35,7 @@ spec:
       labels:
         app: redis
     spec:
+      priorityClassName: monumenta-play-data
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -54,12 +57,25 @@ spec:
         - name: redis-config
           mountPath: /usr/local/etc/redis/
         command: [ "redis-server", "/usr/local/etc/redis/redis.conf" ]
+        resources:
+          # No memory limit on purpose. Redis getting OOM killed is the worst thing that can
+          # happen to the network, so the only thing allowed to kill it is the node running out.
+          #
+          # 7-8 GiB after each weekly update, 17.3 GiB peak RSS (10 days to 2026-12-05).
+          # Request covers the peak plus some growth if an update gets skipped.
+          requests:
+            cpu: "1"
+            memory: 20Gi
       - name: redis-exporter
         image: oliver006/redis_exporter:latest
         resources:
+          # Peak 27 MiB working set (10 days to 2026-12-05).
           requests:
-            cpu: 100m
-            memory: 100Mi
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            cpu: 500m
+            memory: 128Mi
         ports:
         - containerPort: 9121
       volumes:

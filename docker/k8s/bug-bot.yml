@@ -71,6 +71,7 @@ spec:
       labels:
         app: bug-bot
     spec:
+      priorityClassName: monumenta-infra
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:

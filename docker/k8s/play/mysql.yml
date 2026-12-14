@@ -38,6 +38,8 @@ kind: Deployment
 metadata:
   name: mysql
   namespace: play
+  labels:
+    app: mysql
 spec:
   selector:
     matchLabels:
