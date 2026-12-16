@@ -29,6 +29,9 @@ def format_entry(entry: Entry, config: InstanceConfig, names: NameLookup, *,
     max_len, which the old bot would have failed to send.
     """
     def render(description: str, duplicates: Sequence[int]) -> str:
+        if entry.is_closed:
+            # Strikethrough inside the text would end the strikethrough of the whole entry
+            description = description.replace("~~", "")
         author_name = ""
         if entry.author_id:
             author_name = names(entry.author_id) or ""

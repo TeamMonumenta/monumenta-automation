@@ -16,7 +16,7 @@ import pytest
 from conftest import ALICE, BOB, HELPER, LEAD, TEAM, Harness
 from taskbot.bot import ChannelResponder, Notice, TaskBot, notice_lines, without_hidden_text
 from taskbot.slash import _Form, register_slash_commands
-from taskbot.models import Actor
+from taskbot.models import Actor, Image
 from taskbot.service import Change
 
 
@@ -556,3 +556,12 @@ def test_daily_backups_keep_a_week(h: Harness, bot: tuple[TaskBot, FakeChannel])
     copy = sqlite3.connect(os.path.join(h.config.resolve("backups"), backups[-1]))
     assert copy.execute("SELECT description FROM entries").fetchall() == [("a report with enough words",)]
     copy.close()
+
+
+async def test_attachments_that_are_not_images_get_a_link(bot: tuple[TaskBot, FakeChannel]) -> None:
+    b, _ = bot
+    embeds = await b.image_embeds([Image(url="https://example.com/a/my%20clip.MP4?ex=1"), Image(url="https://example.com/a/shot.png"),
+                                   Image(url="https://example.com/a/message.txt")])
+    assert embeds[0].title == "my clip.MP4" and embeds[0].url == "https://example.com/a/my%20clip.MP4?ex=1" and not embeds[0].image
+    assert embeds[1].image.url == "https://example.com/a/shot.png"
+    assert embeds[2].title == "message.txt" and not embeds[2].image

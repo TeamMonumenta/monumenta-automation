@@ -176,11 +176,11 @@ def register_slash_commands(bot: "TaskBot") -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         responder = _EphemeralResponder(bot, interaction)
         try:
-            entries, limit = handler.dsearch_internal(terms, limit)
+            entries, limit, words = handler.dsearch_internal(terms, limit, limit_in_text=False)
         except UserError as e:
             await responder.send(str(e))
             return
-        await responder.send(f"{len(entries)} {cfg.descriptor_plural} found matching {terms}")
+        await responder.send(f"{len(entries)} {cfg.descriptor_plural} found matching {' '.join(words)}")
         await handler.print_search_results(responder, entries, limit=limit, include_link=True)
         await responder.finish()
 
