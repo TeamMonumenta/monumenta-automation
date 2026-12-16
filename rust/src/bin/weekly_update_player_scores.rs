@@ -6,14 +6,14 @@ use std::{
 
 use anyhow::{self, bail};
 use chrono::prelude::*;
-//use rayon::prelude::*;
+use rayon::prelude::*;
 use simplelog::*;
 use uuid::Uuid;
 
 use monumenta::contentdata::ContentData;
 use monumenta::dungeon_command_mapping::{DungeonCommandMapping, INSTANCES};
 use monumenta::player::Player;
-use monumenta::shard::get_base_name;
+use monumenta::shard::{get_all_player_shards, get_base_name};
 
 fn usage() {
     println!("Usage: weekly_update_player_scores 'redis://127.0.0.1/' path/to/directory");
@@ -22,13 +22,13 @@ fn usage() {
 fn update_instance(
     mapping: &DungeonCommandMapping,
     player: &mut Player,
-    player_shard: &String,
+    player_shard: Option<&str>,
     days_since_epoch: i32,
 ) {
     let old_content: String = if let Some(content_data) = &player.contentdata {content_data.get_id()} else {"".to_string()};
     let mut player_content: String = old_content.clone();
 
-    if player_content.is_empty() && player_shard == mapping.shard_name {
+    if player_content.is_empty() && player_shard == Some(mapping.shard_name) {
         player_content = mapping.content_id.to_string();
     }
 
@@ -51,26 +51,26 @@ fn update_instance(
                     };
                 },
                 None => {
-                    // Treat as 0, assume an instance score exists without a start date score
+                    // No start date, treat the instance as expired
                     do_reset_scores = true;
                 },
             };
             if do_reset_scores {
                 /* Reset all specified objectives on expiration */
-                scores.insert(start_objective.to_string(), 0);
-                scores.insert(mapping.instance_name.to_string(), 0);
-                if let Some(loot_room_name) = mapping.loot_room_name {scores.insert(loot_room_name.to_string(), 0);}
-                if let Some(last_visit_name) = mapping.last_visit_name {scores.insert(last_visit_name.to_string(), 0);}
+                scores.remove(start_objective);
+                scores.remove(mapping.instance_name);
+                if let Some(loot_room_name) = mapping.loot_room_name {scores.remove(loot_room_name);}
+                if let Some(last_visit_name) = mapping.last_visit_name {scores.remove(last_visit_name);}
                 if player_content == mapping.content_id {
                     player_content = mapping.fallback_content.to_string();
                 }
             }
         } else {
             // Overworld/quest/ephemeral content (misc already filtered out); reset every week
-            scores.insert(mapping.instance_name.to_string(), 0);
+            scores.remove(mapping.instance_name);
             // LootRoom* objectives intentionally? not reset - strikes can use them to give loot when you exit I think?
             // LastVisit scores not used by strikes/bosses/etc (afaik), but do get reset for overworld instance tracking
-            if let Some(last_visit_name) = mapping.last_visit_name {scores.insert(last_visit_name.to_string(), 0);}
+            if let Some(last_visit_name) = mapping.last_visit_name {scores.remove(last_visit_name);}
             // Also kick the player back to the fallback content when resetting this if needed
             if player_content == mapping.content_id {
                 player_content = mapping.fallback_content.to_string();
@@ -104,9 +104,9 @@ fn update_instance_scores(
             );
         } else if *start == i32::MAX || days_since_epoch - *start >= max_days {
             /* Reset all specified objectives on expiration */
-            scores.insert(start_objective.to_string(), 0);
+            scores.remove(start_objective);
             for additional_objective in additional_objectives_to_reset {
-                scores.insert(additional_objective.to_string(), 0);
+                scores.remove(*additional_objective);
             }
         }
     }
@@ -133,134 +133,19 @@ fn fix_total_level(scores: &mut HashMap<String, i32>) {
     scores.insert("TotalLevel".to_string(), CorrectedLevel);
 }
 
-fn update_player_scores(con: &mut redis::Connection, player: &mut Player, days_since_epoch: i32) {
-    /*
-        all of these scores are 100% unused
-     */
-    let scores_to_remove = HashSet::from([
-        // "DFSFinished",
-        // "DVFinished",
-        // "DSRFinished", // all five of these are used for mechs and should really be condensed into one "StrikeChests"
-        // "DPSFinished",
-        // "DMASFinished",
-        "DFSAccess",
-        "DFSStartDate", // remove from base->functions/lobbies/abandon/sanctum
-        "DVAccess",
-        "AzacorAccess",
-        "DBMAccess",
-        "DSRAccess",
-        "DPSAccess",
-        "DMASAccess",
-        "GodsporeAccess",
-        "Marketbanned", // wrong scoreboard, correct is MarketBanned
-        "DS1Access", // legacy sanctum i think? only use is `datapacks/valley/data/monumenta/functions/lobbies/instances_remaining` and `[...]/instances_remaining_continued_1`
-    ]);
-
-    let score_types_access = HashMap::from([
-        ("Access", "Instance"),
-        ("Finished", "Lootroom"), // "lootroom" misleading for willows, reverie, forum, etc... oh well
-    ]);
-
-    let score_types_startdate = HashMap::from([
-        ("StartDate", "StartDate"),
-        ("LastVisit", "LastVisit"),
-        ("Type", "Type"), // want to change this but idk what to change to
-    ]);
-    
-    let dungeon_codes_access = HashMap::from([
-        ("Tutorial", "T"),
-        ("Labs", "0"),
-        ("White", "1"),
-        ("Orange", "2"),
-        ("Magenta", "3"),
-        ("LightBlue", "4"),
-        ("Yellow", "5"),
-        ("Willows", "B1"),
-        ("Reverie", "C"),
-        ("Corridors", "R"),
-        
-        ("Lime", "6"),
-        ("Pink", "7"),
-        ("Gray", "8"),
-        ("LightGray", "9"),
-        ("Cyan", "10"),
-        ("Purple", "11"),
-        ("Teal", "TL"),
-        ("Shifting", "RL2"),
-        ("Forum", "FF"),
-        ("Rush", "RD"),
-        ("Depths", "D"), // it's D and not DD, so it ends up as DDAccess
-
-        ("Blue", "12"),
-        ("Brown", "13"),
-        ("Indigo", "I"),
-        ("SKT", "SKT"), // lol
-        ("Gallery", "G"),
-        ("Zenith", "CZ"),
-        ("Hexfall", "HF"),
-        ("Fortune", "WF"),
-    ]);
-    
-    let dungeon_codes_startdate = HashMap::from([
-        ("Willows", "BW"),
-        ("Reverie", "MR"),
-        ("Shifting", "CS"),
-    ]);
-
-    let other_score_replacements = HashMap::from([
-        ("CurrentPlot", "InstancePlayerplots"),
-        ("Guild", "InstanceGuildplots"),
-    ]);
-    
+fn update_player_scores(player: &mut Player, player_shard: Option<&str>, days_since_epoch: i32) {
     /* Reset dungeon scores if their StartDate is more than old enough for them to expire */
     // TODO Once every player has content data set, and it no longer gets cleared, the shard check can be removed.
-    // That will allow parallel compute again.
-    let player_shard: String = match player.get_shard("play", con) {
-        Ok(shard) => {shard},
-        _ => {"uhoh".to_string()}, // TODO Need to figure out an actual solution for this here
-    };
-    let base_shard: String = get_base_name(&player_shard).unwrap_or(player_shard.clone());
+    let base_shard: Option<String> = player_shard.map(|shard| get_base_name(shard).unwrap_or(shard.to_string()));
     for instance_mapping in INSTANCES {
-        update_instance(&instance_mapping, player, &base_shard, days_since_epoch);
+        update_instance(&instance_mapping, player, base_shard.as_deref(), days_since_epoch);
     }
 
     if let Some(scores) = &mut player.scores {
-        for objective in scores_to_remove {
-            scores.remove(objective);
-        }
-
-        for (dungeon, access_code) in dungeon_codes_access {
-            for (score_type_old, score_type_new) in &score_types_access {
-                let old_objective = format!("D{}{}", access_code, score_type_old);
-                let new_objective = format!("{}{}", score_type_new, dungeon);
-                let score = scores.remove(&old_objective);
-                if let Some(score) = score {
-                    scores.insert(new_objective, score);
-                }
-            }
-
-            let &start_date_code = dungeon_codes_startdate.get(dungeon).unwrap_or(&access_code);
-            for (score_type_old, score_type_new) in &score_types_startdate {
-                let old_objective = format!("D{}{}", start_date_code, score_type_old);
-                let new_objective = format!("{}{}", score_type_new, dungeon);
-                let score = scores.remove(&old_objective);
-                if let Some(score) = score {
-                    scores.insert(new_objective, score);
-                }
-            }
-        }
-
-        for (old_objective, new_objective) in other_score_replacements {
-            let score = scores.remove(old_objective);
-            if let Some(score) = score {
-                scores.insert(new_objective.parse().unwrap(), score);
-            }
-        }
-
         /* DelveDungeon score also resets as if it was a dungeon score */
         update_instance_scores(scores, days_since_epoch, "DelveStartDate", 28, &["DelveDungeon"]);
 
-        /* These scores are always reset to 0 */
+        /* These scores are always removed */
         // Sanctum & Verdant
         scores.remove("R1Access"); // we're getting rid of this score entirely
         scores.remove("InstanceSanctum");
@@ -327,16 +212,18 @@ fn main() -> anyhow::Result<()> {
     let end = Utc::now().time(); // STOP
     println!("Loaded {} uuids in {} milliseconds", uuids.len(), (end - start).num_milliseconds());
 
+    let player_shards: HashMap<Uuid, String> = get_all_player_shards(&mut con, "play")?;
+    println!("Loaded {} player shard locations", player_shards.len());
+
     let start = Utc::now().time(); // START
     let days_since_epoch: i32 = (Utc::now() - Utc.timestamp_nanos(0)).num_days() as i32;
 
-    // TODO This can be par_iter() again once the call to redis for the players' shards is removed
-    uuids.iter().for_each(|uuid| {
+    uuids.par_iter().for_each(|uuid| {
         let mut player = Player::new(*uuid);
         player.load_dir(basedirpath).unwrap();
 
         player.update_history("Weekly update");
-        update_player_scores(&mut con, &mut player, days_since_epoch);
+        update_player_scores(&mut player, player_shards.get(uuid).map(|shard| shard.as_str()), days_since_epoch);
 
         /* Remove all the per-shard data */
         if let Some(sharddata) = &mut player.sharddata {

@@ -119,7 +119,7 @@ impl Player {
     }
 
     pub fn get_name(uuid: &Uuid, con: &mut redis::Connection) -> anyhow::Result<String> {
-        let player_name: String = con.hget("name2uuid", uuid.hyphenated().to_string())?;
+        let player_name: String = con.hget("uuid2name", uuid.hyphenated().to_string())?;
         Ok(player_name)
     }
 
