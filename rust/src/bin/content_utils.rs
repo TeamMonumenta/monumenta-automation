@@ -178,7 +178,7 @@ fn transfer(con: &mut redis::Connection, domain: &str, args: &mut Vec<String>) -
 }
 
 fn bulk_transfer(con: &mut redis::Connection, domain: &String, args: &mut Vec<String>) -> anyhow::Result<()> {
-    if args.len() < 2 {
+    if args.len() < 3 {
         usage();
         return Ok(());
     }
@@ -205,7 +205,7 @@ fn bulk_transfer(con: &mut redis::Connection, domain: &String, args: &mut Vec<St
     println!("Transferring...");
     let mut transferred: usize = 0;
     let mut to_index: usize = 0;
-    for (_, player) in Player::get_redis_players(&domain, con)?.iter_mut() {
+    for (_, mut player) in Player::get_redis_players(&domain, con)? {
         let _ = &player.load_redis_contentdata(domain, con)?;
         let from_content: String = if let Some(content_data) = &player.contentdata {content_data.get_id()} else {"not_set".to_string()};
 
