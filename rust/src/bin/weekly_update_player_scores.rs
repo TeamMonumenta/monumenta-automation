@@ -104,9 +104,9 @@ fn update_instance_scores(
             );
         } else if *start == i32::MAX || days_since_epoch - *start >= max_days {
             /* Reset all specified objectives on expiration */
-            scores.insert(start_objective.to_string(), 0);
+            scores.remove(start_objective);
             for additional_objective in additional_objectives_to_reset {
-                scores.insert(additional_objective.to_string(), 0);
+                scores.remove(*additional_objective);
             }
         }
     }
@@ -143,7 +143,6 @@ fn update_player_scores(player: &mut Player, player_shard: Option<&str>, days_si
 
     if let Some(scores) = &mut player.scores {
         /* DelveDungeon score also resets as if it was a dungeon score */
-        // TODO Unset the Delve scores instead of setting them to 0, once it's confirmed nothing relies on the 0
         update_instance_scores(scores, days_since_epoch, "DelveStartDate", 28, &["DelveDungeon"]);
 
         /* These scores are always removed */
