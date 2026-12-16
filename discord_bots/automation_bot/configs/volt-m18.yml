@@ -166,6 +166,8 @@ commands:
     - player account transfer
     - player find
     - player rollback
+    - player content
+    - player content transfer
     - player shard
     - player shard transfer
     - player transfer
@@ -244,6 +246,7 @@ permissions:
             - "+player find"
             - "+player rollback"
             - "+player account transfer"
+            - "+player content"
             - "+player shard"
             - "+player wipe"
             - "+remind"
@@ -262,6 +265,7 @@ permissions:
             - "+broadcastcommand op"
             - "+deop"
             - "+op"
+            - "+player content transfer"
             - "+player shard transfer"
             - "+player transfer"
             - "+list shards"

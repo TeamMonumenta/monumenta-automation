@@ -1,3 +1,4 @@
+use crate::shard;
 use crate::advancements::Advancements;
 use crate::contentdata::ContentData;
 use crate::stats::Stats;
@@ -132,6 +133,11 @@ impl Player {
             remotedata: None,
             history: None,
         })
+    }
+
+    pub fn get_name(uuid: &Uuid, con: &mut redis::Connection) -> anyhow::Result<String> {
+        let player_name: String = con.hget("uuid2name", uuid.hyphenated().to_string())?;
+        Ok(player_name)
     }
 
     pub fn get_redis_players(domain: &str, con: &mut redis::Connection) -> anyhow::Result<HashMap<Uuid, Player>> {
@@ -340,6 +346,18 @@ impl Player {
         con.del::<_, ()>(format!("{}:playerdata:{}:sharddata", domain, self.uuid.hyphenated()))?;
         con.del::<_, ()>(format!("{}:playerdata:{}:remotedata", domain, self.uuid.hyphenated()))?;
         Ok(())
+    }
+
+    pub fn get_shard(&self, domain: &str, con: &mut redis::Connection) -> anyhow::Result<String> {
+        shard::get_shard(con, domain, &self.uuid)
+    }
+
+    pub fn set_shard(&self, domain: &str, con: &mut redis::Connection, shard: &str) -> anyhow::Result<()> {
+        shard::set_shard(con, domain, &self.uuid, shard)
+    }
+
+    pub fn reset_shard(&self, domain: &str, con: &mut redis::Connection) -> anyhow::Result<()> {
+        shard::reset_shard(con, domain, &self.uuid)
     }
 
     pub fn save_dir(&self, basepath: &str) -> anyhow::Result<()> {
