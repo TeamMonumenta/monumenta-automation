@@ -19,10 +19,9 @@ fn main() -> anyhow::Result<()> {
     let domain = args.remove(0);
 
     let client = redis::Client::open("redis://127.0.0.1/")?;
-    let mut con: redis::Connection = client.get_connection()?;
 
     let mut scoreboards = scoreboard::ScoreboardCollection::new();
-    let scoreboard = scoreboard::Scoreboard::load_redis(&domain, &mut con)?;
+    let scoreboard = scoreboard::Scoreboard::load_redis(&domain, &client)?;
     scoreboards.add_existing_scoreboard(scoreboard)?;
 
     let count_vec: Vec<(String, f64)> = scoreboards.get_objective_usage_sorted();

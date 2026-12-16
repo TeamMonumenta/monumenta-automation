@@ -4,7 +4,10 @@ use anyhow::{self, bail};
 use clap::Parser;
 use rayon::prelude::*;
 use simplelog::*;
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 use uuid::Uuid;
 
 #[derive(Parser, Debug)]
@@ -42,25 +45,19 @@ fn main() -> anyhow::Result<()> {
         bail!("History amount to keep must be at least 1");
     }
 
-    // Open the top-level redis client, and a connection for initial use
+    // Open the top-level redis client; each thread opens its own connection
     let client = redis::Client::open(args.redis_uri.clone())?;
-    let mut con: redis::Connection = client.get_connection()?;
-
-    println!("Determining player uuids...");
-
-    let uuids: Vec<Uuid> = Player::get_redis_players(&args.domain, &mut con)?
-        .keys()
-        .copied()
-        .collect();
 
     println!(
-        "Truncating data for {} players to {} {}",
-        uuids.len(),
+        "Truncating player data to {} {}",
         args.history_amount_to_keep,
         (if args.history_amount_to_keep == 1 { "entry" } else { "entries" })
     );
 
-    uuids.par_iter().for_each(|uuid: &Uuid| {
+    let count = AtomicUsize::new(0);
+    Player::scan_redis_uuids(&args.domain, &client)?.par_bridge().try_for_each(|uuid| -> anyhow::Result<()> {
+        let uuid: Uuid = uuid?;
+        count.fetch_add(1, Ordering::Relaxed);
         THREAD_CONNECTIONS.with(|cell| {
             let mut local_con = cell.borrow_mut();
 
@@ -81,11 +78,12 @@ fn main() -> anyhow::Result<()> {
                 eprintln!("Failed to trim history for player {}: {}", uuid, err);
             }
         });
-    });
+        Ok(())
+    })?;
 
     println!(
         "Data for {} players truncated to {} {}",
-        uuids.len(),
+        count.load(Ordering::Relaxed),
         args.history_amount_to_keep,
         (if args.history_amount_to_keep == 1 { "entry" } else { "entries" })
     );

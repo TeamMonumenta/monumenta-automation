@@ -675,8 +675,7 @@ fn main() -> anyhow::Result<()> {
                 } else if separator == REDIS_SCOREBOARDS_ARG {
                     info!("Loading redis scoreboard for domain {}", arg);
                     let client = redis::Client::open("redis://127.0.0.1/")?;
-                    let mut con: redis::Connection = client.get_connection()?;
-                    let scoreboard = Scoreboard::load_redis(arg, &mut con)?;
+                    let scoreboard = Scoreboard::load_redis(arg, &client)?;
                     scoreboards.add_existing_scoreboard(scoreboard)?;
                 } else {
                     error!("Got unexpected argument: {}", arg);

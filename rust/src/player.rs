@@ -17,6 +17,65 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+/* Returned by Player::scan_redis_uuids */
+pub struct RedisPlayerUuids {
+    con: redis::Connection,
+    pattern: String,
+    cursor: u64,
+    finished: bool,
+    page: std::vec::IntoIter<String>,
+    /* SCAN may return a key more than once */
+    seen: HashSet<Uuid>,
+}
+
+impl Iterator for RedisPlayerUuids {
+    type Item = anyhow::Result<Uuid>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(key) = self.page.next() {
+                let split: Vec<&str> = key.split(":").collect();
+                if split.len() < 3 {
+                    warn!("Found unrecognized player data key: {}", key);
+                    continue;
+                }
+                match Uuid::parse_str(split[2]) {
+                    Ok(uuid) => {
+                        if self.seen.insert(uuid) {
+                            return Some(Ok(uuid));
+                        }
+                    }
+                    Err(err) => warn!("Found player data key with an invalid UUID: {}: {}", key, err),
+                }
+                continue;
+            }
+
+            if self.finished {
+                return None;
+            }
+
+            let result: redis::RedisResult<(u64, Vec<String>)> = redis::cmd("SCAN")
+                .arg(self.cursor)
+                .arg("MATCH")
+                .arg(&self.pattern)
+                .arg("COUNT")
+                .arg(1000)
+                .query(&mut self.con);
+            match result {
+                Ok((cursor, keys)) => {
+                    self.cursor = cursor;
+                    self.finished = cursor == 0;
+                    self.page = keys.into_iter();
+                }
+                Err(err) => {
+                    self.finished = true;
+                    return Some(Err(err.into()));
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Player {
     pub uuid: Uuid,
@@ -140,20 +199,20 @@ impl Player {
         Ok(player_name)
     }
 
-    pub fn get_redis_players(domain: &str, con: &mut redis::Connection) -> anyhow::Result<HashMap<Uuid, Player>> {
-        let mut uuid: HashSet<Uuid> = HashSet::new();
-
-        let keys: Vec<String> = con.keys(format!("{}:playerdata:*:data", domain))?;
-        for key in keys {
-            let split: Vec<&str> = key.split(":").collect();
-            if split.len() >= 3 {
-                uuid.insert(Uuid::parse_str(split[2])?);
-            } else {
-                warn!("Found unrecognized player data key: {}", key);
-            }
-        }
-
-        Ok(uuid.iter().map(|uuid| (*uuid, Player::new(*uuid))).collect())
+    /*
+     * Iterates over the UUIDs of every player with data in this domain, fetching them from redis
+     * a page at a time as the caller goes, on a connection of its own. Create each Player inside
+     * the loop (Player::new(uuid)) so that its data is dropped before the next one is loaded.
+     */
+    pub fn scan_redis_uuids(domain: &str, client: &redis::Client) -> anyhow::Result<RedisPlayerUuids> {
+        Ok(RedisPlayerUuids {
+            con: client.get_connection()?,
+            pattern: format!("{}:playerdata:*:data", domain),
+            cursor: 0,
+            finished: false,
+            page: Vec::new().into_iter(),
+            seen: HashSet::new(),
+        })
     }
 
     pub fn load_world(&mut self, world: &World) -> anyhow::Result<()> {
