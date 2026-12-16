@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import traceback
 import copy
+import shutil
 
 from lib_py3.item_replacement_manager import ItemReplacementManager
 from lib_py3.loot_table_manager import LootTableManager
@@ -26,7 +27,7 @@ def get_dungeon_config(name, objective):
     return {
         "server":f"{name}",
         "copy_base_from":"build",
-        "move_previous_paths":[f"Project_Epic-{name}/stats", f"Project_Epic-{name}/data/scoreboard.dat", "plugins/CoreProtect"],
+        "move_previous_paths":[f"Project_Epic-{name}/data/scoreboard.dat", "plugins/CoreProtect"],
         "datapacks":datapacks_dungeon + [f'file/{name}'],
         "replace_items_globally": True,
         "preserve_instances":{
@@ -38,7 +39,7 @@ def get_non_preserved_dungeon_config(name):
     return {
         "server":f"{name}",
         "copy_base_from":"build",
-        "move_previous_paths":[f"Project_Epic-{name}/stats", f"Project_Epic-{name}/data/scoreboard.dat", "plugins/CoreProtect"],
+        "move_previous_paths":[f"Project_Epic-{name}/data/scoreboard.dat", "plugins/CoreProtect"],
         "datapacks":datapacks_dungeon + [f'file/{name}'],
     }
 
@@ -135,7 +136,7 @@ if __name__ == '__main__':
         "server":"plots",
         "move_base_from":"previous",
         "datapacks":datapacks_base + ['file/plots'],
-        "move_previous_paths":["Project_Epic-plots/stats", "Project_Epic-plots/data/scoreboard.dat", "plugins/CoreProtect", "plugins/MonumentaWarps"],
+        "move_previous_paths":["Project_Epic-plots/data/scoreboard.dat", "plugins/CoreProtect", "plugins/MonumentaWarps"],
         "replace_items_globally": True,
     }
 
@@ -143,7 +144,7 @@ if __name__ == '__main__':
         "server":"playerplots",
         "move_base_from":"previous",
         "datapacks":datapacks_base + ['file/playerplots'],
-        "move_previous_paths":["Project_Epic-playerplots/stats", "Project_Epic-playerplots/data/scoreboard.dat", "plugins/CoreProtect", "plugins/MonumentaWarps"],
+        "move_previous_paths":["Project_Epic-playerplots/data/scoreboard.dat", "plugins/CoreProtect", "plugins/MonumentaWarps"],
         "replace_items_globally": True,
     }
 
@@ -151,7 +152,7 @@ if __name__ == '__main__':
         "server":"guildplots",
         "move_base_from":"previous",
         "datapacks":datapacks_base + ['file/guildplots'],
-        "move_previous_paths":["Project_Epic-guildplots/stats", "Project_Epic-guildplots/data/scoreboard.dat", "plugins/CoreProtect", "plugins/MonumentaWarps"],
+        "move_previous_paths":["Project_Epic-guildplots/data/scoreboard.dat", "plugins/CoreProtect", "plugins/MonumentaWarps"],
         "replace_items_globally": True,
     }
 
@@ -164,21 +165,21 @@ if __name__ == '__main__':
     valley = {
         "server":"valley",
         "copy_base_from":"build",
-        "move_previous_paths":["Project_Epic-valley/stats", "Project_Epic-valley/data/scoreboard.dat"],
+        "move_previous_paths":["Project_Epic-valley/data/scoreboard.dat"],
         "datapacks":datapacks_base + ['file/valley'],
     }
 
     isles = {
         "server":"isles",
         "copy_base_from":"build",
-        "move_previous_paths":["Project_Epic-isles/stats", "Project_Epic-isles/data/scoreboard.dat"],
+        "move_previous_paths":["Project_Epic-isles/data/scoreboard.dat"],
         "datapacks":datapacks_base + ['file/isles'],
     }
 
     ring = {
         "server":"ring",
         "copy_base_from":"build",
-        "move_previous_paths":["Project_Epic-ring/stats", "Project_Epic-ring/data/scoreboard.dat"],
+        "move_previous_paths":["Project_Epic-ring/data/scoreboard.dat"],
         "datapacks":datapacks_base + ['file/ring'],
     }
 
@@ -349,6 +350,12 @@ if __name__ == '__main__':
                     move_folder(from_world_path, output_world_path)
                 else:
                     print(f"WARNING: Unable to preserve {world_name} - previous world folder does not exist")
+
+        # Player stats are in redis, not in the world (copied from build with the base)
+        for world_path in World.enumerate_worlds(output_path):
+            if (world_path / "stats").is_dir():
+                print(f"  {server} - Removing {world_path / 'stats'}")
+                shutil.rmtree(world_path / "stats")
 
         # Move any overworld subfolders that need to be preserved
         if "move_previous_paths" in config:
