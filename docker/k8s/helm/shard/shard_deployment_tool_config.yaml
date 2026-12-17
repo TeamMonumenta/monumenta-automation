@@ -276,10 +276,11 @@
 # priorityClassName: see docker/k8s/priority-classes.yml.
 "namespace_defaults": {
     # taskBotInstances: in-game bug/suggestion reporting; off until the task-bot-tokens secret exists
-    "play" : { "gsheetCredentials": "true" , "fastMetrics": "false", "maps": "true", "cpuActiveProcessorCount": 2, "cpuLimits": "8", "cpuReqs": "250m", "autoHeapDumpEnabled": "true", "taskBotInstances": "bug suggestion", "priorityClassName": "monumenta-play" },
-    "build": { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "cpuActiveProcessorCount": 2, "cpuLimits": "4", "cpuReqs": "50m", "memRequestMB": 1024, "priorityClassName": "monumenta-build" },
-    "stage": { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "memRequestMB": 1024, "priorityClassName": "monumenta-stage" },
-    "volt" : { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "memRequestMB": 1024, "priorityClassName": "monumenta-volt" },
+    # mojangSessionHost: profile lookups through docker/k8s/mojang-cache.yml, which must be applied first
+    "play" : { "gsheetCredentials": "true" , "fastMetrics": "false", "maps": "true", "cpuActiveProcessorCount": 2, "cpuLimits": "8", "cpuReqs": "250m", "autoHeapDumpEnabled": "true", "taskBotInstances": "bug suggestion", "priorityClassName": "monumenta-play", "mojangSessionHost": "http://mojang-cache.default.svc.cluster.local:8080" },
+    "build": { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "cpuActiveProcessorCount": 2, "cpuLimits": "4", "cpuReqs": "50m", "memRequestMB": 1024, "priorityClassName": "monumenta-build", "mojangSessionHost": "http://mojang-cache.default.svc.cluster.local:8080" },
+    "stage": { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "memRequestMB": 1024, "priorityClassName": "monumenta-stage", "mojangSessionHost": "http://mojang-cache.default.svc.cluster.local:8080" },
+    "volt" : { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "memRequestMB": 1024, "priorityClassName": "monumenta-volt", "mojangSessionHost": "http://mojang-cache.default.svc.cluster.local:8080" },
 }
 
 # Memory values copied directly from /proc/meminfo (huge_pages is HugePages_Total)
