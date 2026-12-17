@@ -42,14 +42,22 @@ fn main() -> anyhow::Result<()> {
 
     println!("Exporting advancements...");
     // Iterate while at the same time removing the elements from the returned map
-    Player::get_redis_players(&domain, &mut con)?.retain(|uuid, player| {
+    let mut failed: usize = 0;
+    for uuid in Player::scan_redis_uuids(&domain, &client)? {
+        let uuid = uuid?;
+        let mut player = Player::new(uuid);
         let uuidstr = uuid.hyphenated().to_string();
-        player.load_redis_advancements(&domain, &mut con).unwrap();
-        player
-            .save_file_advancements(basedir.join(format!("{}.json", uuidstr)).to_str().unwrap())
-            .unwrap();
-        false
-    });
+        let result = player
+            .load_redis_advancements(&domain, &mut con)
+            .and_then(|_| player.save_file_advancements(basedir.join(format!("{}.json", uuidstr)).to_str().unwrap()));
+        if let Err(err) = result {
+            eprintln!("Failed to export advancements for {}: {}", uuid, err);
+            failed += 1;
+        }
+    }
+    if failed > 0 {
+        eprintln!("{} players failed", failed);
+    }
     println!("Done");
 
     Ok(())
