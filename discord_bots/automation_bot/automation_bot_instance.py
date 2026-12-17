@@ -3007,8 +3007,8 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
                     return
 
         # Sanity check to make sure this script is going to process everything that it needs to
+        files = os.listdir(self._server_dir)
         if min_phase <= 2:
-            files = os.listdir(self._server_dir)
             for f in files:
                 if f not in ["server_config", "0_PREVIOUS"] and f not in self._shards:
                     await self.display(ctx, f"ERROR: {self._server_dir} directory contains file {f} which will not be processed!")
