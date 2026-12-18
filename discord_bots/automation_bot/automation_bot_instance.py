@@ -450,12 +450,12 @@ class AutomationBotInstance(commands.Cog):
                         except Exception:
                             logging.error("Cannot connect to mail audit channel: %s", conf["mail_audit_channel"])
                     self._mod_mail_audit_channel = None
-                    if "mail_audit_channel" in conf:
+                    if "mod_mail_audit_channel" in conf:
                         try:
                             self._mod_mail_audit_channel = self._bot.get_channel(conf["mod_mail_audit_channel"])
                             logging.info("Found mod mail audit channel: %s", conf["mod_mail_audit_channel"])
                         except Exception:
-                            logging.error("Cannot connect to mail audit channel: %s", conf["mail_audit_channel"])
+                            logging.error("Cannot connect to mod mail audit channel: %s", conf["mod_mail_audit_channel"])
                     self._market_audit_channel = None
                     if "market_audit_channel" in conf:
                         try:
@@ -577,7 +577,7 @@ class AutomationBotInstance(commands.Cog):
                 except Exception:
                     return
 
-                self._bot.rlogger.warning("Failed to remove previous reaction in %s", channel.name)
+                self._bot.rlogger.warning("Failed to remove previous reaction in %s", channel.name if channel is not None else channel_id)
                 self._bot.rlogger.warning(traceback.format_exc())
 
         self._rreact.update({
@@ -607,7 +607,7 @@ class AutomationBotInstance(commands.Cog):
 
         if channel.id == self._rreact.get("channel_id", None) and msg.id == self._rreact.get("message_id", None):
             if highest_reaction_count == 0:
-                await self.clear_raffle_reaction(save)
+                await self.clear_raffle_reaction(save=save)
                 return
 
             self._rreact["count"] = highest_reaction_count
@@ -689,7 +689,7 @@ class AutomationBotInstance(commands.Cog):
         details_path = self._persistence_path / 'event_details' / f'{event_id}.json'
         if not details_path.is_file():
             return {
-                "display_name": '{event_id} (no event details file)'
+                "display_name": f'{event_id} (no event details file)'
             }
         try:
             return json.loads(details_path.read_text(encoding='utf-8-sig'))
@@ -1069,14 +1069,15 @@ class AutomationBotInstance(commands.Cog):
                     if k8_task:
                         await k8_task
 
+                    still_waiting = heartbeat_waiting_set - set(self._socket.remote_heartbeats())
                     started_shards = []
                     for shard in shards:
-                        if shard not in heartbeat_waiting_set:
+                        if shard not in still_waiting:
                             started_shards.append(shard)
 
                     lines = []
-                    if heartbeat_waiting_set:
-                        lines.append(f"Timed out waiting for shards [{','.join(heartbeat_waiting_set)}]")
+                    if still_waiting:
+                        lines.append(f"Timed out waiting for shards [{','.join(sorted(still_waiting))}]")
                     if started_shards:
                         lines.append(f"Started shards [{','.join(started_shards)}]")
                     await self.display(ctx, "\n".join(lines))
@@ -2188,8 +2189,9 @@ Usage: {cmdPrefix}player find <search_string>
             if search_string in namestr.lower():
                 # Retrieve the most recent name and prior names for this UUID
                 uuidstr = uuid.decode('utf-8')
-                current_namestr = uuid2name.get(uuid, None).decode('utf-8')
-                if (current_namestr) is None:
+                current_name = uuid2name.get(uuid, None)
+                current_namestr = None if current_name is None else current_name.decode('utf-8')
+                if current_namestr is None:
                     await self.display(ctx, f"Found matching name {namestr} with uuid {uuidstr} but somehow this uuid is not in uuid2name, this should not happen. Skipping this name in results.")
                     continue
 
@@ -2311,6 +2313,28 @@ Must be run before starting the update on the play server
             skip_generation = True
             await self.display(ctx, "--skip-generation mode enabled! Will not run instance generation. **This probably isn't what you want.**")
 
+        # Check the version before warning anyone
+        if not skip_commit:
+            repo = git.Repo('/home/epic/project_epic/server_config/data')
+            tags = sorted(repo.tags, key=lambda t: t.commit.committed_datetime)
+            str_tags = [tag.name for tag in tags]
+            latest_tag = str_tags[-1]
+
+            for arg in args:
+                if not arg.startswith("--") and len(arg) > 2:
+                    version = arg
+                    break
+
+            if version is None:
+                await self.display(ctx, f"Version must be specified. Latest version is {latest_tag}")
+                await self.display(ctx, message.author.mention)
+                return
+
+            if version in str_tags:
+                await self.display(ctx, f"Version {version} already exists. Latest version is {latest_tag}")
+                await self.display(ctx, message.author.mention)
+                return
+
         tz = timezone.utc
         now = datetime.now(tz)
         second = timedelta(seconds=1)
@@ -2353,24 +2377,6 @@ Must be run before starting the update on the play server
                 pass
 
         if not skip_commit:
-            repo = git.Repo('/home/epic/project_epic/server_config/data')
-            tags = sorted(repo.tags, key=lambda t: t.commit.committed_datetime)
-            str_tags = [tag.name for tag in tags]
-            latest_tag = str_tags[-1]
-
-            if len(args) > 0 and not args[0].startswith("--") and len(args[0]) > 2:
-                version = args[0]
-
-            if version is None:
-                await self.display(ctx, f"Version must be specified. Latest version is {latest_tag}")
-                await self.display(ctx, message.author.mention)
-                return
-
-            if version in str_tags:
-                await self.display(ctx, f"Version {version} already exists. Latest version is {latest_tag}")
-                await self.display(ctx, message.author.mention)
-                return
-
             await self.cd(ctx, '/home/epic/project_epic/server_config/data')
             await self.run(ctx, GIT_ADD_ALL)
             await self.run(ctx, ['git', 'commit', '-m', "Update bundle pre autoformat", '-s'], ret=[0, 1])
@@ -2658,6 +2664,7 @@ You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
         await self.display(ctx, "Stopping all shards...")
         shards = await self._k8s.list()
         await self.stop(ctx, [shard for shard in self._shards if shard.replace('_', '') in shards], owner=message)
+        shards = await self._k8s.list()
         for shard in [shard for shard in self._shards if shard.replace('_', '') in shards]:
             if shards[shard.replace('_', '')]['replicas'] != 0:
                 await self.display(ctx, f"ERROR: shard {shard} is still running!")
@@ -2713,9 +2720,12 @@ You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
             await self.run(ctx, "ln -s ../../../server_config/data/plugins/ring/MonumentaStructureManagement/newconfig.yml config.yml")
             await self.cd(ctx, self._server_dir)
 
-        # Apply the warps from the build server
-        await self.run(ctx, f"mkdir -p {self._server_dir}/{shard}/plugins/MonumentaWarps")
-        await self.run(ctx, f"cp -a /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/warps.yml {self._server_dir}/{shard}/plugins/MonumentaWarps/warps.yml", None)
+        # Apply the warps from the build server, for the shards the bundle has them for
+        for shard in folders_to_update:
+            if not os.path.isfile(f"/home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/warps.yml"):
+                continue
+            await self.run(ctx, f"mkdir -p {self._server_dir}/{shard}/plugins/MonumentaWarps")
+            await self.run(ctx, f"cp -a /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/warps.yml {self._server_dir}/{shard}/plugins/MonumentaWarps/warps.yml")
 
         await self.display(ctx, "Checking for broken symbolic links...")
         await self.run(ctx, "find . -xtype l", displayOutput=True)
@@ -3558,7 +3568,7 @@ Syntax:
             return
 
         shard = commandArgs[0]
-        if shard not in commandArgs:
+        if shard not in self._shards:
             await self.display(ctx, f"The shard {shard} is not known by this bot.")
             return
 
