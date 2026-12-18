@@ -210,18 +210,23 @@ spec:
           value: "{{ .Values.autoHeapDumpEnabled }}"
         - name: "NETWORK_RELAY_SERVER_ADDRESS"
           value: "{{ .Values.name }}:25566"
+{{- /* authlib only uses a custom session host when the services host is set too; this one is Mojang's own */}}
+{{- $mojangArgs := "" }}
+{{- if .Values.mojangSessionHost }}
+{{- $mojangArgs = printf " -Dminecraft.api.session.host=%s -Dminecraft.api.services.host=https://api.minecraftservices.com" .Values.mojangSessionHost }}
+{{- end }}
 {{- if eq .Values.namespace "build" }}
         - name: "JAVA_ARG"
-          value: "-XX:ActiveProcessorCount={{ .Values.cpuActiveProcessorCount }} -DPaper.IgnoreJavaVersion=true -Ddisable.watchdog=true -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:9000 -Dlog4j2.configurationFile=log4j2-shard.xml -XX:+AllowEnhancedClassRedefinition"
+          value: "-XX:ActiveProcessorCount={{ .Values.cpuActiveProcessorCount }} -DPaper.IgnoreJavaVersion=true -Ddisable.watchdog=true -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:9000 -Dlog4j2.configurationFile=log4j2-shard.xml -XX:+AllowEnhancedClassRedefinition{{ $mojangArgs }}"
 {{- else if eq .Values.namespace "stage" }}
         - name: "JAVA_ARG"
-          value: "-XX:ActiveProcessorCount={{ .Values.cpuActiveProcessorCount }} -DPaper.IgnoreJavaVersion=true -Dlog4j2.configurationFile=log4j2-shard.xml"
+          value: "-XX:ActiveProcessorCount={{ .Values.cpuActiveProcessorCount }} -DPaper.IgnoreJavaVersion=true -Dlog4j2.configurationFile=log4j2-shard.xml{{ $mojangArgs }}"
 {{- else if eq .Values.namespace "volt" }}
         - name: "JAVA_ARG"
-          value: "-XX:ActiveProcessorCount={{ .Values.cpuActiveProcessorCount }} -DPaper.IgnoreJavaVersion=true -Dlog4j2.configurationFile=log4j2-shard.xml"
+          value: "-XX:ActiveProcessorCount={{ .Values.cpuActiveProcessorCount }} -DPaper.IgnoreJavaVersion=true -Dlog4j2.configurationFile=log4j2-shard.xml{{ $mojangArgs }}"
 {{- else if eq .Values.namespace "play" }}
         - name: "JAVA_ARG"
-          value: "-XX:ActiveProcessorCount={{ .Values.cpuActiveProcessorCount }} -DPaper.IgnoreJavaVersion=true -Dlog4j2.configurationFile=log4j2-shard.xml"
+          value: "-XX:ActiveProcessorCount={{ .Values.cpuActiveProcessorCount }} -DPaper.IgnoreJavaVersion=true -Dlog4j2.configurationFile=log4j2-shard.xml{{ $mojangArgs }}"
 {{- end }}
         - name: "MONUMENTA_IS_PLAY"
 {{- if eq .Values.namespace "play" }}

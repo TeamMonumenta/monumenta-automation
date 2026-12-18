@@ -130,16 +130,18 @@ impl ScoreboardCollection {
 }
 
 impl Scoreboard {
-    pub fn load_redis(domain: &str, con: &mut redis::Connection) -> anyhow::Result<Scoreboard> {
+    pub fn load_redis(domain: &str, client: &redis::Client) -> anyhow::Result<Scoreboard> {
         let mut scoreboard = Scoreboard {
             filepath: "TODO REDIS".to_string(),
             data_version: 0,
             objectives: HashMap::new(),
         };
 
-        for (_, player) in Player::get_redis_players(domain, con)?.iter_mut() {
-            player.load_redis_scores(domain, con)?;
-            player.load_redis_player_data(domain, con)?;
+        let mut con: redis::Connection = client.get_connection()?;
+        for uuid in Player::scan_redis_uuids(domain, client)? {
+            let mut player = Player::new(uuid?);
+            player.load_redis_scores(domain, &mut con)?;
+            player.load_redis_player_data(domain, &mut con)?;
 
             if let Some(scores) = &mut player.scores
                 && let Some(playername) = &player.name

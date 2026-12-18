@@ -3048,7 +3048,7 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
 
         if min_phase <= 9 and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Running score changes for players and moving them to spawn...")
-            await self.run(ctx, os.path.join(_top_level, "rust/bin/weekly_update_player_scores") + f" {self._server_dir}/server_config/redis_data_initial")
+            await self.run(ctx, os.path.join(_top_level, "rust/bin/weekly_update_player_scores") + f" redis://redis/ {self._server_dir}/server_config/redis_data_initial")
 
         if min_phase <= 10 and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Running item replacements for players...")

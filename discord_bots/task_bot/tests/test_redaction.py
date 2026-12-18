@@ -7,8 +7,8 @@ SECRET = "secret exploit: do x then y then z"
 
 
 async def test_listing_shows_entries_as_they_are_when_sent(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
-    await h.add(ALICE, "quest " + SECRET)
+    await h.add(ALICE, "#quest " + DESC)
+    await h.add(ALICE, "#quest " + SECRET)
     # #2 is redacted while the bot is still sending #1 (results are sorted by number here)
     h.port.during_refresh.append(lambda: None)
     h.port.during_refresh.append(lambda: h.service.redact(h.actor(HELPER), h.service.get_entry(2)))
@@ -18,9 +18,9 @@ async def test_listing_shows_entries_as_they_are_when_sent(h: Harness) -> None:
 
 
 async def test_notifications_use_the_entry_as_it_is_when_sent(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
-    await h.add(ALICE, "quest " + SECRET)
-    await h.add(ALICE, "quest " + DESC + " again")
+    await h.add(ALICE, "#quest " + DESC)
+    await h.add(ALICE, "#quest " + SECRET)
+    await h.add(ALICE, "#quest " + DESC + " again")
     for n in (1, 2, 3):
         await h.say(TEAM, f"~bug edit {n} priority high")
 
@@ -37,7 +37,7 @@ async def test_notifications_use_the_entry_as_it_is_when_sent(h: Harness) -> Non
 
 
 async def test_redacting_again_hides_what_was_added_since(h: Harness) -> None:
-    await h.add(ALICE, "quest " + SECRET)
+    await h.add(ALICE, "#quest " + SECRET)
     await h.say(HELPER, "~bug redact 1")
     assert await h.say(HELPER, "~bug redact 1") == ["Bug #1 is already redacted"]
     await h.say(ALICE, "~bug append 1 the steps again: x y z")
@@ -52,7 +52,7 @@ async def test_redacting_again_hides_what_was_added_since(h: Harness) -> None:
 
 
 async def test_redaction_removes_in_game_notices(h: Harness) -> None:
-    await h.add(ALICE, "quest " + SECRET)
+    await h.add(ALICE, "#quest " + SECRET)
     player = "00000000-0000-0000-0000-000000000001"
     h.store.add_notice(player, 1, f"Your bug #1 was closed (rejected): {SECRET}", 0)
     await h.say(HELPER, "~bug redact 1")
@@ -60,8 +60,8 @@ async def test_redaction_removes_in_game_notices(h: Harness) -> None:
 
 
 async def test_prune_skips_an_entry_reopened_meanwhile(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     await h.say(TEAM, "~bug fix 1")
     await h.say(TEAM, "~bug fix 2")
     delete = h.port.delete_tracking_message
@@ -78,14 +78,14 @@ async def test_prune_skips_an_entry_reopened_meanwhile(h: Harness) -> None:
 
 
 async def test_reopening_an_open_entry_changes_nothing(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     assert await h.say(TEAM, "~bug unfix 1") == ["Bug #1 is not closed"]
     e = h.store.get(1)
     assert e is not None and not e.pending_notification
 
 
 async def test_an_entry_reopened_while_prune_deletes_its_message_is_posted_again(h: Harness) -> None:
-    await h.add(ALICE, "quest " + DESC)
+    await h.add(ALICE, "#quest " + DESC)
     await h.say(TEAM, "~bug fix 1")
     delete = h.port.delete_tracking_message
 

@@ -90,12 +90,15 @@ fn main() -> anyhow::Result<()> {
             if let Some(player_name) = &outargs.player_name {
                 // Caller requested just one player - fetch them
                 let player = Player::from_name(player_name, &mut con)?;
-                output_player(&player, &client, &args.domain, &outargs.path)
+                output_player(player, &client, &args.domain, &outargs.path)
             } else {
                 // Caller didn't specify a player to pull - fetch all of them
-                Player::get_redis_players(&args.domain, &mut con)?
-                    .par_iter()
-                    .for_each(|(_, player)| output_player(player, &client, &args.domain, &outargs.path))
+                Player::scan_redis_uuids(&args.domain, &client)?
+                    .par_bridge()
+                    .try_for_each(|uuid| -> anyhow::Result<()> {
+                        output_player(Player::new(uuid?), &client, &args.domain, &outargs.path);
+                        Ok(())
+                    })?
             }
         }
         Commands::Input(inargs) => {
@@ -153,16 +156,9 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn output_player(player: &Player, client: &redis::Client, domain: &str, basedir: &str) {
+/* Takes the player by value so that its data is dropped as soon as it has been written */
+fn output_player(mut player: Player, client: &redis::Client, domain: &str, basedir: &str) {
     THREAD_CONNECTIONS.with(|cell| {
-        /*
-         * Clone the player, which at this point is just the UUID.
-         * This allows this player to be loaded with a bunch of data and then dropped
-         * when this iteration completes, eliminating the need to keep all player data
-         * in memory all at once
-         */
-        let mut player = player.clone();
-
         let mut local_con = cell.borrow_mut();
 
         // Create a new connection once per thread if it is not initialized

@@ -114,3 +114,8 @@ autoHeapDumpEnabled: "false"
 # task-bot-tokens secret (keys named after the instances); see
 # discord_bots/task_bot/plugin/README.md.
 taskBotInstances: ""
+
+# Where shards look up player profiles (skins) instead of Mojang's session server, e.g. the
+# per-node cache in docker/k8s/mojang-cache.yml. Empty sends shards straight to Mojang. Set per
+# namespace in shard_deployment_tool_config.yaml.
+mojangSessionHost: ""

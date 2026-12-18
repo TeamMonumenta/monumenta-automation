@@ -31,8 +31,15 @@ fn main() -> anyhow::Result<()> {
     let client = redis::Client::open(redis_uri)?;
     let mut con: redis::Connection = client.get_connection()?;
 
-    for (uuid, player) in Player::get_redis_players(&domain, &mut con)?.iter_mut() {
-        player.load_redis(&domain, &mut con)?;
+    let mut failed: usize = 0;
+    for uuid in Player::scan_redis_uuids(&domain, &client)? {
+        let uuid = uuid?;
+        let mut player = Player::new(uuid);
+        if let Err(err) = player.load_redis_player_data(&domain, &mut con) {
+            eprintln!("Failed to load player data for {}: {}", uuid, err);
+            failed += 1;
+            continue;
+        }
         if let Some(name) = &player.name {
             let uuidstr = uuid.hyphenated().to_string();
             let _: () = con.hset("uuid2name", &uuidstr, name)?;
@@ -42,6 +49,9 @@ fn main() -> anyhow::Result<()> {
     }
 
     println!("\n\nuuid2name:{:?}", uuid2name);
+    if failed > 0 {
+        eprintln!("{} players failed", failed);
+    }
 
     Ok(())
 }

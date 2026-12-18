@@ -44,9 +44,9 @@ fn main() -> anyhow::Result<()> {
 
     match &args.remove(0)[..] {
         "get" => get(&mut con, &domain, &mut args),
-        "histogram" => histogram(&mut con, &domain, &mut args),
+        "histogram" => histogram(&client, &mut con, &domain, &mut args),
         "transfer" => transfer(&mut con, &domain, &mut args),
-        "bulk_transfer" => bulk_transfer(&mut con, &domain, &mut args),
+        "bulk_transfer" => bulk_transfer(&client, &mut con, &domain, &mut args),
         "reset" => reset(&mut con, &domain, &mut args),
         _ => {
             usage();
@@ -76,7 +76,7 @@ fn get(con: &mut redis::Connection, domain: &str, args: &mut Vec<String>) -> any
     Ok(())
 }
 
-fn histogram(con: &mut redis::Connection, domain: &str, args: &mut [String]) -> anyhow::Result<()> {
+fn histogram(client: &redis::Client, con: &mut redis::Connection, domain: &str, args: &mut [String]) -> anyhow::Result<()> {
     if !args.is_empty() {
         usage();
         return Ok(());
@@ -85,9 +85,15 @@ fn histogram(con: &mut redis::Connection, domain: &str, args: &mut [String]) -> 
     println!("Histogram:");
     let mut total_players: usize = 0;
     let mut player_counts: BTreeMap<String, usize> = BTreeMap::new();
-    for (_, player) in Player::get_redis_players(&domain, con)?.iter_mut() {
+    let mut failed: usize = 0;
+    for uuid in Player::scan_redis_uuids(&domain, client)? {
+        let mut player = Player::new(uuid?);
+        if let Err(err) = player.load_redis_contentdata(&domain, con) {
+            eprintln!("Failed to load content for {}: {}", player.uuid, err);
+            failed += 1;
+            continue;
+        }
         total_players += 1;
-        let _ = &player.load_redis_contentdata(&domain, con)?;
         let content: String = if let Some(content_data) = &player.contentdata {content_data.get_id()} else {"not_set".to_string()};
 
         match player_counts.get(&content) {
@@ -144,6 +150,9 @@ fn histogram(con: &mut redis::Connection, domain: &str, args: &mut [String]) -> 
     }
 
     println!("There are {} players across {} content.", total_players, player_counts.len());
+    if failed > 0 {
+        eprintln!("{} players failed and are not counted", failed);
+    }
     Ok(())
 }
 
@@ -177,8 +186,8 @@ fn transfer(con: &mut redis::Connection, domain: &str, args: &mut Vec<String>) -
     Ok(())
 }
 
-fn bulk_transfer(con: &mut redis::Connection, domain: &String, args: &mut Vec<String>) -> anyhow::Result<()> {
-    if args.len() < 2 {
+fn bulk_transfer(client: &redis::Client, con: &mut redis::Connection, domain: &String, args: &mut Vec<String>) -> anyhow::Result<()> {
+    if args.len() < 3 {
         usage();
         return Ok(());
     }
@@ -205,8 +214,14 @@ fn bulk_transfer(con: &mut redis::Connection, domain: &String, args: &mut Vec<St
     println!("Transferring...");
     let mut transferred: usize = 0;
     let mut to_index: usize = 0;
-    for (_, player) in Player::get_redis_players(&domain, con)?.iter_mut() {
-        let _ = &player.load_redis_contentdata(domain, con)?;
+    let mut failed: usize = 0;
+    for uuid in Player::scan_redis_uuids(&domain, client)? {
+        let mut player = Player::new(uuid?);
+        if let Err(err) = player.load_redis_contentdata(domain, con) {
+            eprintln!("Failed to load content for {}: {}", player.uuid, err);
+            failed += 1;
+            continue;
+        }
         let from_content: String = if let Some(content_data) = &player.contentdata {content_data.get_id()} else {"not_set".to_string()};
 
         if from_multi_content.contains(&from_content) {
@@ -215,14 +230,25 @@ fn bulk_transfer(con: &mut redis::Connection, domain: &String, args: &mut Vec<St
             let mut content_data: ContentData = ContentData::new();
             content_data.set_id(&to_content);
 
-            let _ = &player.load_redis(domain, con)?;
+            if let Err(err) = player.load_redis(domain, con) {
+                eprintln!("{}", err);
+                failed += 1;
+                continue;
+            }
             player.contentdata = Some(content_data);
             player.update_history(&history);
-            player.save_redis(&domain, con)?;
+            if let Err(err) = player.save_redis(&domain, con) {
+                eprintln!("Failed to save {}: {}", player.uuid, err);
+                failed += 1;
+                continue;
+            }
             transferred += 1;
         }
     }
     println!("Transferred {} players", transferred);
+    if failed > 0 {
+        eprintln!("{} players failed and were not transferred", failed);
+    }
 
     Ok(())
 }

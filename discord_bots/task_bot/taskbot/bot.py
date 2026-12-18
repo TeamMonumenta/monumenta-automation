@@ -18,7 +18,9 @@ import hashlib
 import json
 import logging
 import os
+import posixpath
 import sqlite3
+import urllib.parse
 from dataclasses import dataclass, replace
 from collections.abc import Sequence
 from typing import Any, Optional
@@ -49,6 +51,8 @@ REACTION_SWEEP_INTERVAL = 20  # seconds between reconciling one tracking message
 NOTICE_FLUSH_INTERVAL = 60   # slow, so a bulk change through the API is a few lines
 URL_REFRESH_MARGIN = 3600   # refresh signed URLs expiring within this many seconds
 MAX_EMBEDS = 10
+# Attachments an embed can show as an image; anything else (videos, text) gets a link instead
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 SAVE_BATCH = 50          # images saved per pass (one URL refresh call)
 SAVE_PAUSE = 10          # seconds between passes while there is a backlog
 SAVE_IDLE = 600          # ... and when there is none, or a pass got nowhere
@@ -501,8 +505,13 @@ class TaskBot(dcommands.Bot):
             images = [self.store.get_image_cache(im) for im in images]
         embeds: list[discord.Embed] = []
         for im in images[:MAX_EMBEDS]:
-            embed = discord.Embed()
-            embed.set_image(url=im.best_url(now))
+            url = im.best_url(now)
+            name = urllib.parse.unquote(posixpath.basename(urllib.parse.urlparse(im.url).path))
+            if posixpath.splitext(name)[1].lower() in IMAGE_EXTENSIONS:
+                embed = discord.Embed()
+                embed.set_image(url=url)
+            else:
+                embed = discord.Embed(title=name or "attachment", url=url)
             embeds.append(embed)
         return embeds
 

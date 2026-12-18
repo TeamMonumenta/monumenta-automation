@@ -13,7 +13,7 @@ DAY = 86400
 async def entries(h: Harness) -> None:
     """Four entries over four days; #1 and #2 closed by TEAM on day 3."""
     for i in range(4):
-        await h.say(ALICE, f"~bug add quest {DESC} {i}")
+        await h.say(ALICE, f"~bug add #quest {DESC} {i}")
         h.clock.advance(DAY)
     h.store.update(1, complexity="hard", priority="High")
     h.store.update(2, complexity="easy", priority="Low")

@@ -33,7 +33,10 @@ fn main() -> anyhow::Result<()> {
     let client = redis::Client::open(redis_uri)?;
     let mut con: redis::Connection = client.get_connection()?;
 
-    for (uuid, player) in Player::get_redis_players(&domain, &mut con)?.iter_mut() {
+    for uuid in Player::scan_redis_uuids(&domain, &client)? {
+        let uuid = &uuid?;
+        let mut player = Player::new(*uuid);
+        let player = &mut player;
         if let Ok(oldplugindata) = con.hgetall(format!("{}:playerdata:{}:plugindata", domain, uuid.hyphenated())) {
             /* There is plugindata here */
             let oldplugindata: HashMap<String, String> = oldplugindata;
