@@ -248,12 +248,21 @@ def process_region(region):
     replacements_log = {}
     return_msgs = []
     num_replacements = 0
-    for chunk in region.iter_chunks(autosave=(not dry_run)):
+    for chunk in region.iter_chunks():
+        save = False
         for entity in chunk.recursive_iter_all_types():
             changed_something, msgs = process_entity(entity, replacements_log)
             if changed_something:
                 num_replacements += 1
                 return_msgs += msgs
+                save = True
+            elif isinstance(entity, (Entity, BlockEntity)) and is_entity_in_spawner(entity):
+                # remove_unwanted_spawner_tags may have changed it without saying so
+                save = True
+
+        # Unchanged chunks aren't written back, which is most of the time this would take
+        if save and not dry_run:
+            region.save_chunk(chunk)
 
     return (num_replacements, replacements_log, return_msgs)
 

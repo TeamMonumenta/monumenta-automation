@@ -32,10 +32,16 @@ def process_init(mgr, dry, minx, miny, minz, maxx, maxy, maxz):
 
 def process_region(region):
     num_replacements = 0
-    for chunk in region.iter_chunks(autosave=(not dry_run), min_x=min_x, min_y=min_y, min_z=min_z, max_x=max_x, max_y=max_y, max_z=max_z):
+    for chunk in region.iter_chunks(min_x=min_x, min_y=min_y, min_z=min_z, max_x=max_x, max_y=max_y, max_z=max_z):
+        chunk_replacements = 0
         for item in chunk.recursive_iter_items(min_x=min_x, min_y=min_y, min_z=min_z, max_x=max_x, max_y=max_y, max_z=max_z):
             if item_replace_manager.replace_item(item, debug_path=item.get_path_str()):
-                num_replacements += 1
+                chunk_replacements += 1
+
+        # Unchanged chunks aren't written back, which is most of the time this would take
+        if chunk_replacements > 0 and not dry_run:
+            region.save_chunk(chunk)
+        num_replacements += chunk_replacements
 
     return num_replacements
 

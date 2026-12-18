@@ -69,10 +69,19 @@ def process_region(region_config):
         eprint(traceback.format_exc())
 
     num_replacements = 0
-    for chunk in region.iter_chunks(autosave=True, on_exception=on_chunk_exception):
+    for chunk in region.iter_chunks(on_exception=on_chunk_exception):
+        chunk_replacements = 0
         for item in chunk.recursive_iter_items():
             if item_replace_manager.replace_item(item, debug_path=item.get_path_str()):
-                num_replacements += 1
+                chunk_replacements += 1
+
+        # Most chunks have nothing to replace, and writing them back is most of the time this takes
+        if chunk_replacements > 0:
+            try:
+                region.save_chunk(chunk)
+            except Exception as ex:
+                on_chunk_exception(ex)
+        num_replacements += chunk_replacements
 
     return num_replacements
 
