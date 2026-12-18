@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import contextvars
 from email.utils import parsedate_to_datetime
 import json
 import logging
@@ -50,6 +51,9 @@ from config import Config
 from automation_bot_lib import CommandArgumentError, CommandArgumentParser, comma_separated_ints, datestr, escape_triple_backtick, split_string
 
 config = Config()
+
+# The directory the current command runs in, see cd()
+_working_dir: contextvars.ContextVar[str] = contextvars.ContextVar("working_dir", default=os.getcwd())
 
 # The data repo contains plenty of files with CRLF line endings, and 'git add' warns about
 # every single one of them ("CRLF will be replaced by LF the next time Git touches it").
@@ -959,9 +963,18 @@ class AutomationBotInstance(commands.Cog):
                 await self.send_with_retry(ctx, chunk)
 
     async def cd(self, ctx: discord.ext.commands.Context, path: str):
-        """Changes the bot's current working directory. This affects all commands!"""
+        """Changes the directory that the rest of this command runs its shell commands in
+
+discord.py handles each message in its own asyncio task, and each task has its own copy of a ContextVar. So the directory
+set here lasts until the command that set it ends, and commands running at the same time don't change each other's.
+Tasks that a command starts begin with a copy of its directory.
+
+The bot's own working directory never changes: run() starts programs in this one, but Python code here needs full paths."""
         await self.debug(ctx, "Changing path to `" + path + "`")
-        os.chdir(path)
+        new_dir = os.path.normpath(os.path.join(_working_dir.get(), path))
+        if not os.path.isdir(new_dir):
+            raise NotADirectoryError(f"Not a directory: {new_dir}")
+        _working_dir.set(new_dir)
 
     async def display(self, ctx: discord.ext.commands.Context, msg: str):
         """Respond with text split into chunks that fit the message size"""
@@ -1000,7 +1013,7 @@ class AutomationBotInstance(commands.Cog):
             # For complicated stuff, the caller must split appropriately
             splitCmd = cmd
         await self.debug(ctx, "Executing:\n```\n" + escape_triple_backtick(str(splitCmd)) + "\n```")
-        process = await asyncio.create_subprocess_exec(*splitCmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        process = await asyncio.create_subprocess_exec(*splitCmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=_working_dir.get())
         stdout, stderr = await process.communicate()
         rc = process.returncode
 
@@ -2727,8 +2740,8 @@ You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
         folders_to_update = []
         expected_folders = ['server_config'] + list(self._shards.keys())
 
-        for d in os.listdir(os.getcwd()):
-            if not os.path.isdir(d):
+        for d in os.listdir("/home/epic/5_SCRATCH/tmpreset/TEMPLATE"):
+            if not os.path.isdir(os.path.join("/home/epic/5_SCRATCH/tmpreset/TEMPLATE", d)):
                 continue
 
             if d not in expected_folders:
