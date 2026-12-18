@@ -233,7 +233,8 @@ class Scoreboard():
             if not the_conditions.owner_matches(owner):
                 continue
             for _score in owner_map.values():
-                matching_scores.append(_score)
+                if the_conditions == _score:
+                    matching_scores.append(_score)
         return matching_scores
 
     def reset_scores(self, Conditions={}, Name=None, Objective=None, Score=None, Locked=None):
@@ -253,6 +254,8 @@ class Scoreboard():
             for objective, _score in owner_map.items():
                 if the_conditions != _score:
                     preserved_owner_map[objective] = _score
+            if preserved_owner_map:
+                preserved[owner] = preserved_owner_map
 
         self.all_scores.score_map = preserved
 
@@ -309,7 +312,7 @@ class Scoreboard():
             return
 
         _score = owner_map[Objective]
-        _score.at_path('Objective').value += Score
+        _score.at_path('Score').value += Score
 
     def prune_missing_entities(self, uuids_to_keep):
         """This deletes entity scores that have UUID's not found in entities_to_keep, while leaving player scores alone.
