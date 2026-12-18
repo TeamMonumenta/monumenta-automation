@@ -10,7 +10,7 @@ edition = "2024"
 anyhow =  "1.0.79"
 serde = { version = "1.0", features = ["derive"] }
 serde_with = "3.5"
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 walkdir = "2.4"
 regex = "1.10"
 lazy_static = "1.4"
