@@ -2311,9 +2311,10 @@ If --debug argument is specified, will not stop dungeon shard before copying
             await self.display(ctx, mention)
 
     async def action_prepare_update_bundle(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
-        '''prepare update bundle <version> [--debug] [--skip-commit] [--skip-replacements]
+        '''prepare update bundle <version> [--debug] [--skip-tests] [--skip-commit] [--skip-replacements]
 
 Does several things:
+- Runs the automation tests, stopping if any fail (skipped by --skip-tests)
 - Deletes any existing update bundle
 - Commits the data folder, runs autoformat on the data folder, printing errors, commits the autoformat, and tags the commit with <version> (skipped by --skip-commit)
 - Stops valley, isles, ring and dungeon one at a time, and while each is stopped runs replacements on it (skipped by --skip-replacements) and copies it
@@ -2328,6 +2329,7 @@ Must be run before starting the update on the play server
 '''
 
         debug = False
+        skip_tests = False
         skip_commit = False
         skip_replacements = False
         version = None
@@ -2348,6 +2350,10 @@ Must be run before starting the update on the play server
         if "--skip-replacements" in args or skip_replacements:
             skip_replacements = True
             await self.display(ctx, "--skip-replacements mode enabled! Will not run replacements")
+
+        if "--skip-tests" in args:
+            skip_tests = True
+            await self.display(ctx, "--skip-tests mode enabled! Will not run the automation tests")
 
         # Check the version before warning anyone
         if not skip_commit:
@@ -2370,6 +2376,11 @@ Must be run before starting the update on the play server
                 await self.display(ctx, f"Version {version} already exists. Latest version is {latest_tag}")
                 await self.display(ctx, message.author.mention)
                 return
+
+        # Before anyone is warned, so a failure stops the bundle early
+        if not skip_tests:
+            await self.display(ctx, "Running the automation tests...")
+            await self.run(ctx, ["pypy3", "-m", "pytest", "-q", "-p", "no:cacheprovider", os.path.join(_top_level, "tests")], displayOutput=True)
 
         # Stopped one at a time, in this order
         bundle_shards = ["valley", "isles", "ring", "dungeon"]
