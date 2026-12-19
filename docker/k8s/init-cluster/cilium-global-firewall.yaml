@@ -23,26 +23,17 @@ spec:
     # Cluster-internal traffic (pods + nodes)
     - fromEntities:
         - cluster
-    # Publicly exposed services
+    # Host services open to the internet. Pod hostPorts (Velocity, the SSH
+    # containers) don't need listing here: Cilium sends hostPort traffic
+    # straight to the pod, so this host policy never sees it, and a hostPort
+    # is open to the internet unless a policy on that pod says otherwise.
     - fromEntities:
         - world
       toPorts:
         - ports:
-            - port: "25565"   # Minecraft
-              protocol: TCP
-            - port: "9001"    # Minecraft alt
-              protocol: TCP
-            - port: "9002"    # Minecraft alt
-              protocol: TCP
-            - port: "9922"    # Admin lxc SSH
-              protocol: TCP
-            - port: "8822"    # Build SSH container (docker/k8s/build/basic-ssh.yml)
-              protocol: TCP
-            - port: "6622"    # Play build-ssh SFTP (docker/k8s/play/build-ssh.yml)
-              protocol: TCP
-            - port: "10022"   # Play mod-ssh SFTP (docker/k8s/play/mod-ssh.yml)
-              protocol: TCP
             - port: "7722"    # Root SSH
+              protocol: TCP
+            - port: "9922"    # Admin lxc SSH (iptables NAT to the admin container)
               protocol: TCP
     # NFS - strictly via vrack
     - fromCIDR:
@@ -54,8 +45,10 @@ spec:
         - ports:
             - port: "53"
               protocol: TCP
+            - port: "53"
+              protocol: UDP
             - port: "67"
-              protocol: TCP
+              protocol: UDP
             - port: "6443"
               protocol: TCP
     # Convenience ports node-to-node over vrack
