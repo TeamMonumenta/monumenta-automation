@@ -13,24 +13,18 @@ use uuid::Uuid;
 use monumenta::contentdata::ContentData;
 use monumenta::dungeon_command_mapping::{DungeonCommandMapping, INSTANCES};
 use monumenta::player::Player;
-use monumenta::shard::{get_all_player_shards, get_base_name};
 
 fn usage() {
-    println!("Usage: weekly_update_player_scores 'redis://127.0.0.1/' path/to/directory");
+    println!("Usage: weekly_update_player_scores path/to/directory");
 }
 
 fn update_instance(
     mapping: &DungeonCommandMapping,
     player: &mut Player,
-    player_shard: Option<&str>,
     days_since_epoch: i32,
 ) {
     let old_content: String = if let Some(content_data) = &player.contentdata {content_data.get_id()} else {"".to_string()};
     let mut player_content: String = old_content.clone();
-
-    if player_content.is_empty() && player_shard == Some(mapping.shard_name) {
-        player_content = mapping.content_id.to_string();
-    }
 
     if !mapping.instance_name.is_empty() && let Some(scores) = &mut player.scores {
         // misc content already filtered out by instance_name not being empty
@@ -133,12 +127,10 @@ fn fix_total_level(scores: &mut HashMap<String, i32>) {
     scores.insert("TotalLevel".to_string(), CorrectedLevel);
 }
 
-fn update_player_scores(player: &mut Player, player_shard: Option<&str>, days_since_epoch: i32) {
+fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
     /* Reset dungeon scores if their StartDate is more than old enough for them to expire */
-    // TODO Once every player has content data set, and it no longer gets cleared, the shard check can be removed.
-    let base_shard: Option<String> = player_shard.map(|shard| get_base_name(shard).unwrap_or(shard.to_string()));
     for instance_mapping in INSTANCES {
-        update_instance(&instance_mapping, player, base_shard.as_deref(), days_since_epoch);
+        update_instance(&instance_mapping, player, days_since_epoch);
     }
 
     if let Some(scores) = &mut player.scores {
@@ -173,16 +165,12 @@ fn main() -> anyhow::Result<()> {
 
     let mut args: Vec<String> = env::args().collect();
 
-    if args.len() != 3 {
+    if args.len() != 2 {
         usage();
-        return Ok(());
+        bail!("Expected 1 argument, got {}", args.len() - 1);
     }
 
     args.remove(0);
-
-    let redis_uri = args.remove(0);
-    let client = redis::Client::open(redis_uri)?;
-    let mut con: redis::Connection = client.get_connection()?;
 
     // Get the path to the project_epic directory
     let basedir = args.remove(0);
@@ -212,18 +200,18 @@ fn main() -> anyhow::Result<()> {
     let end = Utc::now().time(); // STOP
     println!("Loaded {} uuids in {} milliseconds", uuids.len(), (end - start).num_milliseconds());
 
-    let player_shards: HashMap<Uuid, String> = get_all_player_shards(&mut con, "play")?;
-    println!("Loaded {} player shard locations", player_shards.len());
-
     let start = Utc::now().time(); // START
     let days_since_epoch: i32 = (Utc::now() - Utc.timestamp_nanos(0)).num_days() as i32;
 
-    uuids.par_iter().for_each(|uuid| {
+    let mut without_content: Vec<Uuid> = uuids.par_iter().filter_map(|uuid| {
         let mut player = Player::new(*uuid);
         player.load_dir(basedirpath).unwrap();
 
         player.update_history("Weekly update");
-        update_player_scores(&mut player, player_shards.get(uuid).map(|shard| shard.as_str()), days_since_epoch);
+        update_player_scores(&mut player, days_since_epoch);
+
+        // Collect players with no content to warn about them
+        let has_content = player.contentdata.as_ref().is_some_and(|content_data| !content_data.get_id().is_empty());
 
         /* Remove all the per-shard data */
         if let Some(sharddata) = &mut player.sharddata {
@@ -260,10 +248,19 @@ fn main() -> anyhow::Result<()> {
         */
 
         player.save_dir(basedirpath).unwrap();
-    });
+        if has_content { None } else { Some(*uuid) }
+    }).collect();
 
     let end = Utc::now().time(); // STOP
     println!("Updated {} players in {} milliseconds", uuids.len(), (end - start).num_milliseconds());
+
+    if !without_content.is_empty() {
+        without_content.sort();
+        eprintln!("{} players have no content set:", without_content.len());
+        for uuid in without_content {
+            eprintln!("  {}", uuid);
+        }
+    }
 
     Ok(())
 }
