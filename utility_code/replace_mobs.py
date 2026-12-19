@@ -174,7 +174,7 @@ sub = [
 ]
 
 def usage():
-    sys.exit("Usage: {} <--worlds /path/to/folder_containing_worlds | --world /path/to/world | --schematics /path/to/schematics | --structures /path/to/structures> <--library-of-souls /path/to/library-of-souls.json> [--pos1 x,y,z --pos2 x,y,z] [--logfile <stdout|stderr|path>] [--num-threads num] [--dry-run] [--force]".format(sys.argv[0]))
+    sys.exit("Usage: {} <--worlds /path/to/folder_containing_worlds | --world /path/to/world | --schematics /path/to/schematics | --structures /path/to/structures> <--library-of-souls /path/to/library-of-souls.json> [--pos1 x,y,z --pos2 x,y,z] [--logfile <stdout|stderr|path>] [--num-threads num] [--dry-run] [--force] [--save-all-chunks]".format(sys.argv[0]))
 
 def is_pig_to_remove(entity_nbt, subpath):
     if entity_nbt.has_path(subpath):
@@ -231,10 +231,11 @@ def process_entity(entity, replacements_log) -> None:
 
     return False, []
 
-def process_init(mgr, dry, f, minx, miny, minz, maxx, maxy, maxz):
-    global replace_mgr, dry_run, force, min_x, min_y, min_z, max_x, max_y, max_z
+def process_init(mgr, dry, f, minx, miny, minz, maxx, maxy, maxz, save_all=False):
+    global replace_mgr, dry_run, save_all_chunks, force, min_x, min_y, min_z, max_x, max_y, max_z
     replace_mgr = mgr
     dry_run = dry
+    save_all_chunks = save_all
     force = f
     min_x = minx
     min_y = miny
@@ -260,8 +261,9 @@ def process_region(region):
                 # remove_unwanted_spawner_tags may have changed it without saying so
                 save = True
 
-        # Unchanged chunks aren't written back, which is most of the time this would take
-        if save and not dry_run:
+        # Unchanged chunks aren't written back, which is most of the time this would take. --save-all-chunks writes
+        # every chunk anyway, so the result can be compared with a normal run to find changes that weren't reported
+        if (save or save_all_chunks) and not dry_run:
             region.save_chunk(chunk)
 
     return (num_replacements, replacements_log, return_msgs)
@@ -277,7 +279,7 @@ def process_schematic_or_structure(obj):
             num_replacements += 1
             return_msgs += msgs
 
-    if not dry_run and num_replacements > 0:
+    if not dry_run and (num_replacements > 0 or save_all_chunks):
         obj.save()
 
     return (num_replacements, replacements_log, return_msgs)
@@ -317,7 +319,7 @@ if __name__ == '__main__':
     multiprocessing.set_start_method("fork")
 
     try:
-        opts, args = getopt.getopt(sys.argv[1:], "z:w:s:g:b:l:j:dif", ["worlds=", "world=", "schematics=", "structures=", "library-of-souls=", "logfile=", "num-threads=", "dry-run", "pos1=", "pos2=", "force"])
+        opts, args = getopt.getopt(sys.argv[1:], "z:w:s:g:b:l:j:dif", ["worlds=", "world=", "schematics=", "structures=", "library-of-souls=", "logfile=", "num-threads=", "dry-run", "pos1=", "pos2=", "force", "save-all-chunks"])
     except getopt.GetoptError as err:
         eprint(str(err))
         usage()
@@ -332,6 +334,7 @@ if __name__ == '__main__':
     logfile = None
     num_threads = 4
     dry_run = False
+    save_all_chunks = False
     force = False
 
     for o, a in opts:
@@ -367,6 +370,8 @@ if __name__ == '__main__':
             dry_run = True
         elif o in ("-f", "--force"):
             force = True
+        elif o in ("--save-all-chunks",):
+            save_all_chunks = True
         else:
             eprint("Unknown argument: {}".format(o))
             usage()
@@ -417,7 +422,7 @@ if __name__ == '__main__':
             world = World(world_path)
             timings.nextStep("Loaded world")
 
-            generator = world.iter_regions_parallel(process_region, err_func, num_processes=num_threads, initializer=process_init, initargs=(replace_mgr, dry_run, force, min_x, min_y, min_z, max_x, max_y, max_z))
+            generator = world.iter_regions_parallel(process_region, err_func, num_processes=num_threads, initializer=process_init, initargs=(replace_mgr, dry_run, force, min_x, min_y, min_z, max_x, max_y, max_z, save_all_chunks))
             replacements, replacements_log, replacements_msgs = merge_log_tuples(generator, replacements_log, replacements_msgs)
             num_replacements += replacements
 
@@ -425,7 +430,7 @@ if __name__ == '__main__':
 
     if schematics_path:
         # Note: autosave=False is because we only save schematics that had some item replacements in them
-        generator = Schematic.iter_schematics_parallel(schematics_path, process_schematic_or_structure, err_func, num_processes=num_threads, autosave=False, initializer=process_init, initargs=(replace_mgr, dry_run, force, min_x, min_y, min_z, max_x, max_y, max_z))
+        generator = Schematic.iter_schematics_parallel(schematics_path, process_schematic_or_structure, err_func, num_processes=num_threads, autosave=False, initializer=process_init, initargs=(replace_mgr, dry_run, force, min_x, min_y, min_z, max_x, max_y, max_z, save_all_chunks))
         replacements, replacements_log, replacements_msgs = merge_log_tuples(generator, replacements_log, replacements_msgs)
         num_replacements += replacements
 
@@ -433,7 +438,7 @@ if __name__ == '__main__':
 
     if structures_path:
         # Note: autosave=False is because we only save structures that had some item replacements in them
-        generator = Structure.iter_structures_parallel(structures_path, process_schematic_or_structure, err_func, num_processes=num_threads, autosave=False, initializer=process_init, initargs=(replace_mgr, dry_run, force, min_x, min_y, min_z, max_x, max_y, max_z))
+        generator = Structure.iter_structures_parallel(structures_path, process_schematic_or_structure, err_func, num_processes=num_threads, autosave=False, initializer=process_init, initargs=(replace_mgr, dry_run, force, min_x, min_y, min_z, max_x, max_y, max_z, save_all_chunks))
         replacements, replacements_log, replacements_msgs = merge_log_tuples(generator, replacements_log, replacements_msgs)
         num_replacements += replacements
 

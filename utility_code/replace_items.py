@@ -19,10 +19,11 @@ from minecraft.chunk_format.schematic import Schematic
 from minecraft.chunk_format.structure import Structure
 from minecraft.world import World
 
-def process_init(mgr, dry, minx, miny, minz, maxx, maxy, maxz):
-    global item_replace_manager, dry_run, min_x, min_y, min_z, max_x, max_y, max_z
+def process_init(mgr, dry, minx, miny, minz, maxx, maxy, maxz, save_all=False):
+    global item_replace_manager, dry_run, save_all_chunks, min_x, min_y, min_z, max_x, max_y, max_z
     item_replace_manager = mgr
     dry_run = dry
+    save_all_chunks = save_all
     min_x = minx
     min_y = miny
     min_z = minz
@@ -38,8 +39,9 @@ def process_region(region):
             if item_replace_manager.replace_item(item, debug_path=item.get_path_str()):
                 chunk_replacements += 1
 
-        # Unchanged chunks aren't written back, which is most of the time this would take
-        if chunk_replacements > 0 and not dry_run:
+        # Unchanged chunks aren't written back, which is most of the time this would take. --save-all-chunks writes
+        # every chunk anyway, so the result can be compared with a normal run to find changes that weren't reported
+        if (chunk_replacements > 0 or save_all_chunks) and not dry_run:
             region.save_chunk(chunk)
         num_replacements += chunk_replacements
 
@@ -52,7 +54,7 @@ def process_schematic_or_structure(obj):
         if item_replace_manager.replace_item(item, debug_path=item.get_path_str()):
             num_replacements += 1
 
-    if not dry_run and num_replacements > 0:
+    if not dry_run and (num_replacements > 0 or save_all_chunks):
         obj.save()
 
     return num_replacements
@@ -76,6 +78,7 @@ if __name__ == '__main__':
     arg_parser.add_argument('--pos1', type=str, nargs='?', help='x,y,z')
     arg_parser.add_argument('--pos2', type=str, nargs='?', help='x,y,z')
     arg_parser.add_argument('-d', '--dry-run', action='store_true')
+    arg_parser.add_argument('--save-all-chunks', action='store_true', help='write back every chunk, schematic and structure, even unchanged ones')
     args = arg_parser.parse_args()
 
     datapacks_path = args.datapacks
@@ -85,6 +88,7 @@ if __name__ == '__main__':
     structures_path = args.structures
     num_threads = args.num_threads
     dry_run = args.dry_run
+    save_all_chunks = args.save_all_chunks
     pos1 = [-math.inf, -math.inf, -math.inf]
     pos2 = [math.inf, math.inf, math.inf]
 
@@ -145,7 +149,7 @@ if __name__ == '__main__':
             world = World(world_path)
             timings.nextStep("Loaded world")
 
-            generator = world.iter_regions_parallel(process_region, err_func, num_processes=num_threads, initializer=process_init, initargs=(item_replace_manager, dry_run, min_x, min_y, min_z, max_x, max_y, max_z))
+            generator = world.iter_regions_parallel(process_region, err_func, num_processes=num_threads, initializer=process_init, initargs=(item_replace_manager, dry_run, min_x, min_y, min_z, max_x, max_y, max_z, save_all_chunks))
             replacements = 0
             for x in generator:
                 replacements += x
@@ -155,7 +159,7 @@ if __name__ == '__main__':
 
     if schematics_path:
         # Note: autosave=False is because we only save schematics that had some item replacements in them
-        generator = Schematic.iter_schematics_parallel(schematics_path, process_schematic_or_structure, err_func, num_processes=num_threads, autosave=False, initializer=process_init, initargs=(item_replace_manager, dry_run, min_x, min_y, min_z, max_x, max_y, max_z))
+        generator = Schematic.iter_schematics_parallel(schematics_path, process_schematic_or_structure, err_func, num_processes=num_threads, autosave=False, initializer=process_init, initargs=(item_replace_manager, dry_run, min_x, min_y, min_z, max_x, max_y, max_z, save_all_chunks))
         replacements = 0
         for x in generator:
             replacements += x
@@ -165,7 +169,7 @@ if __name__ == '__main__':
 
     if structures_path:
         # Note: autosave=False is because we only save structures that had some item replacements in them
-        generator = Structure.iter_structures_parallel(structures_path, process_schematic_or_structure, err_func, num_processes=num_threads, autosave=False, initializer=process_init, initargs=(item_replace_manager, dry_run, min_x, min_y, min_z, max_x, max_y, max_z))
+        generator = Structure.iter_structures_parallel(structures_path, process_schematic_or_structure, err_func, num_processes=num_threads, autosave=False, initializer=process_init, initargs=(item_replace_manager, dry_run, min_x, min_y, min_z, max_x, max_y, max_z, save_all_chunks))
         replacements = 0
         for x in generator:
             replacements += x

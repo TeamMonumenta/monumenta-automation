@@ -21,7 +21,7 @@ from minecraft.region import BaseRegion
 from minecraft.util.iter_util import process_in_parallel
 
 def usage():
-    sys.exit("Usage: {} <--last_week_dir dir> <--build_template_dir dir> <--output_dir dir> [--redis_host host] [--num-threads #] <server1> [server2] [...]".format(sys.argv[0]))
+    sys.exit("Usage: {} <--last_week_dir dir> <--build_template_dir dir> <--output_dir dir> [--redis_host host] [--num-threads #] [--save-all-chunks] <server1> [server2] [...]".format(sys.argv[0]))
 
 def get_dungeon_config(name, objective):
     return {
@@ -43,9 +43,10 @@ def get_non_preserved_dungeon_config(name):
         "datapacks":datapacks_dungeon + [f'file/{name}'],
     }
 
-def process_init(mgr):
-    global item_replace_manager
+def process_init(mgr, save_all=False):
+    global item_replace_manager, save_all_chunks
     item_replace_manager = mgr
+    save_all_chunks = save_all
 
 # Nothing actually to do here - just return the dict
 def _create_region_lambda(region_config):
@@ -75,8 +76,9 @@ def process_region(region_config):
             if item_replace_manager.replace_item(item, debug_path=item.get_path_str()):
                 chunk_replacements += 1
 
-        # Most chunks have nothing to replace, and writing them back is most of the time this takes
-        if chunk_replacements > 0:
+        # Most chunks have nothing to replace, and writing them back is most of the time this takes. --save-all-chunks
+        # writes every chunk anyway, so the result can be compared with a normal run to find changes that weren't reported
+        if chunk_replacements > 0 or save_all_chunks:
             try:
                 region.save_chunk(chunk)
             except Exception as ex:
@@ -99,7 +101,7 @@ if __name__ == '__main__':
     datapacks_dungeon = datapacks_base + ['file/dungeon']
 
     try:
-        opts, args = getopt.getopt(sys.argv[1:], "j:", ["last_week_dir=", "build_template_dir=", "output_dir=", "redis_host=", "num-threads="])
+        opts, args = getopt.getopt(sys.argv[1:], "j:", ["last_week_dir=", "build_template_dir=", "output_dir=", "redis_host=", "num-threads=", "save-all-chunks"])
     except getopt.GetoptError as err:
         eprint(str(err))
         usage()
@@ -109,6 +111,7 @@ if __name__ == '__main__':
     output_dir = None
     num_threads = 4
     redis_host = 'redis'
+    save_all_chunks = False
 
     for o, a in opts:
         if o in ("--last_week_dir",):
@@ -127,6 +130,8 @@ if __name__ == '__main__':
             redis_host = a
         elif o in ("-j", "--num-threads"):
             num_threads = int(a)
+        elif o in ("--save-all-chunks",):
+            save_all_chunks = True
         else:
             eprint("Unknown argument: {}".format(o))
             usage()
@@ -446,7 +451,7 @@ if __name__ == '__main__':
     for region_config in regions:
         parallel_args.append((_create_region_lambda, (region_config,), None, None, process_region, err_func, ()))
 
-    generator = process_in_parallel(parallel_args, num_processes=num_threads, initializer=process_init, initargs=(item_replace_manager, ))
+    generator = process_in_parallel(parallel_args, num_processes=num_threads, initializer=process_init, initargs=(item_replace_manager, save_all_chunks))
     num_global_replacements = 0
     for x in generator:
         num_global_replacements += x
