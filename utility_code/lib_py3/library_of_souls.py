@@ -98,11 +98,9 @@ class LibraryOfSouls():
                 return los_summon_name
                 
             if overwrite:
-                # mildly spooky hack that should probably be done better
-                # ideally it should append to the front of the list instead of erasing history
-                # however we needed a mob hotfix somewhat urgently so this was a rush job
+                # TODO: ideally this should append to the front of the list instead of erasing history
                 # the option is currently only used in hotfix_los_individual, which only writes to play/stage/volt,
-                # which is eventually properly updated from play on weekly, no harm no foul
+                # which is eventually properly updated from build on weekly, so nothing is lost
                 # but if the option is used for some reason on the build db, history will be erased
                 print(f"warning: overwriting existing entity '{name}' in database")
                 old_entry = self._index[name]
