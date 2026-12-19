@@ -12,6 +12,7 @@ spec:
       values:
       - monumenta-17
       - monumenta-18
+      - monumenta-19
     # matchLabels:
     #   # kubectl label nodes monumenta-17 monumenta-nodename=monumenta-17
     #   monumenta-nodename: monumenta-17
