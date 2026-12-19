@@ -71,7 +71,7 @@ class LibraryOfSouls():
         return None
 
     # Add a soul to the database, and return its label for /los summon
-    def add_soul(self, soul_nbt: TagCompound) -> str:
+    def add_soul(self, soul_nbt: TagCompound, overwrite=False) -> str:
         if self._readonly:
             raise Exception("Attempted to save read-only Library of Souls")
         if self._index is None:
@@ -96,7 +96,19 @@ class LibraryOfSouls():
             if other_nbt == soul_nbt:
                 # Didn't need to add, it's already there and the same
                 return los_summon_name
-            raise ValueError(f"Attempted to add souls database entity '{name}' that already exists")
+                
+            if overwrite:
+                # mildly spooky hack that should probably be done better
+                # ideally it should append to the front of the list instead of erasing history
+                # however we needed a mob hotfix somewhat urgently so this was a rush job
+                # the option is currently only used in hotfix_los_individual, which only writes to play/stage/volt,
+                # which is eventually properly updated from play on weekly, no harm no foul
+                # but if the option is used for some reason on the build db, history will be erased
+                print(f"warning: overwriting existing entity '{name}' in database")
+                old_entry = self._index[name]
+                self._souls.remove(old_entry)
+            else:
+                raise ValueError(f"Attempted to add souls database entity '{name}' that already exists")
 
         soul_entry = {}
         hist_element = {}
