@@ -143,6 +143,10 @@ class AutomationBot(commands.Bot):
         except discord.errors.DiscordServerError:
             self.rlogger.debug("A 5xx server error occurred on Discord's end, trying again later")
             self.retry_delays["status"] = 60.0
+        except Exception as ex:
+            # Any uncaught exception here would permanently stop this task, so catch everything and retry later
+            logging.error("status_tick failed, trying again in a minute", exc_info=ex)
+            self.retry_delays["status"] = 60.0
         # Future version?
         #except discord.errors.RateLimited as rate_limited:
         #    retry_after = rate_limited.retry_after
@@ -209,6 +213,10 @@ class AutomationBot(commands.Bot):
             await self.instance.reminders_tick()
         except discord.errors.DiscordServerError:
             self.rlogger.debug("A 5xx server error occurred on Discord's end, trying again later")
+            self.retry_delays["reminders"] = 60.0
+        except Exception as ex:
+            # Any uncaught exception here would permanently stop this task, so catch everything and retry later
+            logging.error("reminders_tick failed, trying again in a minute", exc_info=ex)
             self.retry_delays["reminders"] = 60.0
         # Future version?
         #except discord.errors.RateLimited as rate_limited:
