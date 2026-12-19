@@ -1,5 +1,7 @@
 use monumenta::contentdata::ContentData;
+use monumenta::dungeon_command_mapping::INSTANCES;
 use monumenta::player::Player;
+use monumenta::shard::{get_base_name, get_shard};
 
 use redis::Commands;
 use std::{
@@ -11,6 +13,7 @@ use uuid::Uuid;
 fn usage() {
     println!("Usage: content_utils 'redis://127.0.0.1/' <domain> get <player_name>");
     println!("Usage: content_utils 'redis://127.0.0.1/' <domain> histogram");
+    println!("Usage: content_utils 'redis://127.0.0.1/' <domain> check_locations");
     println!("Usage: content_utils 'redis://127.0.0.1/' <domain> transfer <player_name> <content> <description>");
     println!(
         "Usage: content_utils 'redis://127.0.0.1/' <domain> bulk_transfer <comma_separated_sources> <comma_separated_destinations> <description>"
@@ -19,6 +22,7 @@ fn usage() {
     println!("");
     println!("Example: content_utils 'redis://127.0.0.1/' play get NickNackGus");
     println!("Example: content_utils 'redis://127.0.0.1/' play histogram");
+    println!("Example: content_utils 'redis://127.0.0.1/' play check_locations");
     println!("Example: content_utils 'redis://127.0.0.1/' play transfer NickNackGus valley Build is offline");
     println!(
         "Example: content_utils 'redis://127.0.0.1/' play bulk_transfer plots,playerplots,guildplots valley Plots are down for maintenance"
@@ -45,6 +49,7 @@ fn main() -> anyhow::Result<()> {
     match &args.remove(0)[..] {
         "get" => get(&mut con, &domain, &mut args),
         "histogram" => histogram(&client, &mut con, &domain, &mut args),
+        "check_locations" => check_locations(&client, &mut con, &domain, &mut args),
         "transfer" => transfer(&mut con, &domain, &mut args),
         "bulk_transfer" => bulk_transfer(&client, &mut con, &domain, &mut args),
         "reset" => reset(&mut con, &domain, &mut args),
@@ -152,6 +157,57 @@ fn histogram(client: &redis::Client, con: &mut redis::Connection, domain: &str, 
     println!("There are {} players across {} content.", total_players, player_counts.len());
     if failed > 0 {
         eprintln!("{} players failed and are not counted", failed);
+    }
+    Ok(())
+}
+
+/// Lists players whose content doesn't belong on the shard they were last on, which routing by content would move
+fn check_locations(client: &redis::Client, con: &mut redis::Connection, domain: &str, args: &mut [String]) -> anyhow::Result<()> {
+    if !args.is_empty() {
+        usage();
+        return Ok(());
+    }
+
+    let mut checked: usize = 0;
+    let mut no_location: usize = 0;
+    // Expired instances send players to their fallback content without moving them, so that is expected
+    let mut on_fallback: usize = 0;
+    // (shard, content) -> players
+    let mut mismatches: BTreeMap<(String, String), Vec<Uuid>> = BTreeMap::new();
+    for uuid in Player::scan_redis_uuids(&domain, client)? {
+        let mut player = Player::new(uuid?);
+        player.load_redis_contentdata(&domain, con)?;
+        let content: String = player.contentdata.as_ref().map(|content_data| content_data.get_id()).unwrap_or_default();
+        let shard: String = match get_shard(con, &domain, &player.uuid) {
+            Ok(shard) => shard,
+            Err(_) => {
+                no_location += 1;
+                continue;
+            }
+        };
+        checked += 1;
+        let base_shard: String = get_base_name(&shard).unwrap_or(shard.clone());
+        if INSTANCES.iter().any(|mapping| mapping.content_id == content && mapping.shard_name == base_shard) {
+            continue;
+        }
+        if INSTANCES.iter().any(|mapping| mapping.shard_name == base_shard && mapping.fallback_content == content) {
+            on_fallback += 1;
+            continue;
+        }
+        let content: String = if content.is_empty() {"not_set".to_string()} else {content};
+        mismatches.entry((base_shard, content)).or_default().push(player.uuid);
+    }
+
+    let total: usize = mismatches.values().map(|players| players.len()).sum();
+    for ((shard, content), players) in &mismatches {
+        let examples: Vec<String> = players.iter().take(3).map(|uuid| uuid.to_string()).collect();
+        println!("{:>6}  on {} with content {}: {}{}", players.len(), shard, content, examples.join(" "),
+            if players.len() > examples.len() {" ..."} else {""});
+    }
+    println!("{} of {} players are on a shard their content doesn't map to", total, checked);
+    println!("({} more have the fallback content of the shard they are on, as after an instance expires)", on_fallback);
+    if no_location > 0 {
+        println!("{} players have no location and were not checked", no_location);
     }
     Ok(())
 }
