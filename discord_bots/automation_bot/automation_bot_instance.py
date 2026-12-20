@@ -47,7 +47,7 @@ from lib_py3.redis_scoreboard import RedisRBoard
 from minecraft.world import World
 
 from config import Config
-from automation_bot_lib import datestr, escape_triple_backtick, split_string
+from automation_bot_lib import CommandArgumentError, CommandArgumentParser, comma_separated_ints, datestr, escape_triple_backtick, split_string
 
 config = Config()
 
@@ -3087,42 +3087,31 @@ DELETES DUNGEON CORE PROTECT DATA'''
             await self.display(ctx, "**ERROR: Post-update backup failed!**")
             await self.display_verbatim(ctx, traceback.format_exc())
 
-    @staticmethod
-    def _parse_phases(text):
-        """Parses `[first phase] [--last <phase>] [--skip <phase>,<phase>...]` into (first, last, skipped)"""
-        min_phase = 0
-        max_phase = math.inf
-        skip_phases = set()
-        words = text.split()
-        while words:
-            word = words.pop(0)
-            if word in ("--last", "--skip"):
-                if not words:
-                    raise ValueError(f"{word} needs a value")
-                value = words.pop(0)
-                if word == "--last":
-                    max_phase = int(value)
-                else:
-                    skip_phases |= {int(x) for x in value.split(",") if x}
-            elif word.isdigit():
-                min_phase = int(word)
-            else:
-                raise ValueError(f"Not understood: {word}")
-        return min_phase, max_phase, skip_phases
-
     async def action_weekly_update(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''Dangerous!
 Performs the weekly update on the play server. Requires StopAndBackupAction.
 
-`{cmdPrefix}weekly update [first phase] [--last <phase>] [--skip <phase>,<phase>...]`
-Runs phases from the first phase (default 0) to the last (default all), leaving out skipped ones.'''
+`{cmdPrefix}weekly update [first phase] [--last <phase>] [--skip <phase> <phase>,<phase>...]`
+Runs phases from the first phase (default 0) to the last (default all), leaving out skipped ones.
+Skipped phases can be separated by spaces or commas, and --skip can be given more than once.'''
 
-        # Check for any arguments
+        parser = CommandArgumentParser(f"{config.PREFIX}{cmd}")
+        parser.add_argument("first", nargs="?", type=int, default=0, metavar="first phase")
+        parser.add_argument("--last", type=int, default=math.inf, metavar="<phase>")
+        parser.add_argument("--skip", type=comma_separated_ints, nargs="+", action="extend", default=[], metavar="<phase>")
         try:
-            min_phase, max_phase, skip_phases = self._parse_phases(message.content[len(config.PREFIX + cmd):])
-        except ValueError as ex:
-            await self.display(ctx, f"{ex}\nUsage: `{config.PREFIX}{cmd} [first phase] [--last <phase>] [--skip <phase>,<phase>...]`")
+            args = parser.parse_text(message.content[len(config.PREFIX + cmd):])
+            if min(args.first, args.last) < 0:
+                parser.error("phases can't be negative")
+            if args.first > args.last:
+                parser.error(f"the first phase ({args.first}) is after the last ({args.last})")
+        except CommandArgumentError as ex:
+            await self.display(ctx, str(ex))
             return
+        min_phase = args.first
+        max_phase = args.last
+        # Each value given to --skip is a list, from comma_separated_ints
+        skip_phases = {number for value in args.skip for number in value}
 
         def phase(number):
             return min_phase <= number <= max_phase and number not in skip_phases
