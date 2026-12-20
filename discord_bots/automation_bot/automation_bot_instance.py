@@ -3525,9 +3525,9 @@ Syntax:
         await self.cd(ctx, "/home/epic/project_epic/server_config/data")
         await self.run(ctx, ["tar", "-I", "pigz --best", "-cf", f"{base_backup_name}.tgz", "structures"])
         await self.cd(ctx, "/home/epic/project_epic/server_config/data")
-        await self.run(ctx, os.path.join(_top_level, "utility_code/replace_items.py --schematics structures --structures generated"))
+        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_items.py -j {config.CPU_COUNT} --schematics structures --structures generated"))
         await self.cd(ctx, "/home/epic/project_epic/server_config/data")
-        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_mobs.py --schematics structures --structures generated --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json --logfile {base_backup_name}_mobs.yml"), displayOutput=True)
+        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_mobs.py -j {config.CPU_COUNT} --schematics structures --structures generated --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json --logfile {base_backup_name}_mobs.yml"), displayOutput=True)
 
     async def replace_stopped_shard(self, ctx: discord.ext.commands.Context, shard, do_prune=False):
         """Backs up a shard, then runs item and mob replacements on it, pruning empty regions and chunks first if do_prune
@@ -3545,11 +3545,11 @@ The shard must already be stopped; the caller starts it again"""
             await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
             await self.run(ctx, os.path.join(_top_level, f"utility_code/prune_empty_regions.py {shard}"))
             await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up - change again in case something else changed bot's directory
-            await self.run(ctx, os.path.join(_top_level, f"utility_code/prune_empty_chunks.py {shard}"))
+            await self.run(ctx, os.path.join(_top_level, f"utility_code/prune_empty_chunks.py -j {config.CPU_COUNT} {shard}"))
         await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
-        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_items.py --worlds {shard}"))
+        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_items.py -j {config.CPU_COUNT} --worlds {shard}"))
         await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
-        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_mobs.py --worlds {shard} --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json --logfile {base_backup_name}_mobs.yml"), displayOutput=True)
+        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_mobs.py -j {config.CPU_COUNT} --worlds {shard} --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json --logfile {base_backup_name}_mobs.yml"), displayOutput=True)
 
     async def action_find_loot_problems(self, ctx: discord.ext.commands.Context, _, __: discord.Message):
         '''Finds loot table problems
