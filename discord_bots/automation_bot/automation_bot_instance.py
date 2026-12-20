@@ -1187,9 +1187,9 @@ class AutomationBotInstance(commands.Cog):
             data["server_type"] = server_type
         await self._socket.send_packet_async(shard, "monumentanetworkrelay.command", data)
 
-    async def broadcast_json_msg(self, json_msg):
-        """Broadcasts a command to all servers"""
-        await self.broadcast_command("tellraw @a[all_worlds=true] " + json.dumps(json_msg, ensure_ascii=False, separators=(',', ':')))
+    async def broadcast_json_msg(self, json_msg, shard="*"):
+        """Broadcasts a message to all players on all servers, or only on the given shard"""
+        await self.broadcast_command("tellraw @a[all_worlds=true] " + json.dumps(json_msg, ensure_ascii=False, separators=(',', ':')), shard=shard)
 
     async def _gameplay_event_summary(self):
         msg = []
@@ -2343,6 +2343,19 @@ Must be run before starting the update on the play server
                 await self.display(ctx, message.author.mention)
                 return
 
+        # Stopped one at a time, in this order
+        bundle_shards = ["valley", "isles", "ring", "dungeon"]
+
+        async def warn_shard_is_next(shard, text):
+            """Tells the players on one shard that it's the next to be stopped"""
+            await self.broadcast_json_msg([
+                "",
+                {"text": "[Alert] ", "color":"red"},
+                {"text": text, "color":"white"},
+                {"text": " Please wrap up what you're doing.", "color":"red"},
+            ], shard=shard)
+            await self.broadcast_command("execute as @a[all_worlds=true] at @s run playsounds @s @s master sound minecraft:entity.ravager.celebrate 1.0 2.0 1", shard=shard)
+
         tz = timezone.utc
         now = datetime.now(tz)
         second = timedelta(seconds=1)
@@ -2353,11 +2366,12 @@ Must be run before starting the update on the play server
             await self.broadcast_json_msg([
                 "",
                 {"text": "[Alert] ", "color":"red"},
-                {"text": f"We're preparing an update bundle in {seconds_delay} seconds. The ", "color":"white"},
-                {"text": "overworld and dungeon", "color":"red"},
-                {"text": " shards will be stopped temporarily. Other shards remain available.", "color":"white"},
+                {"text": f"We're preparing an update bundle in {seconds_delay} seconds. These shards will be stopped one at a time, in this order: ", "color":"white"},
+                {"text": ", ".join(bundle_shards), "color":"red"},
+                {"text": ". Other shards remain available.", "color":"white"},
             ])
             await self.broadcast_command("execute as @a[all_worlds=true] at @s run playsounds @s @s master sound minecraft:entity.ravager.celebrate 1.0 2.0 1")
+            await warn_shard_is_next(bundle_shards[0], f"This shard ({bundle_shards[0]}) is the first to be stopped, in {seconds_delay} seconds.")
 
         async def await_warning_delay():
             await self.display(ctx, "Giving devs time to wrap up what they're doing")
@@ -2398,10 +2412,15 @@ Must be run before starting the update on the play server
         # Each shard is stopped once. While it's stopped, its replacements run, and then it's copied: the overworld
         # shards into the bundle, and the dungeon shard to a work folder that instances are generated from below.
         # --debug copies the shards without stopping them.
-        for shard in ["valley", "isles", "ring", "dungeon"]:
+        for i, shard in enumerate(bundle_shards):
             if not debug:
                 await self.display(ctx, f"Stopping the {shard} shard...")
                 await self.stop(ctx, shard, owner=message)
+
+                # Its players were warned before it went down; warn the next shard's players now
+                if i + 1 < len(bundle_shards):
+                    next_shard = bundle_shards[i + 1]
+                    await warn_shard_is_next(next_shard, f"{shard} has been stopped for the update bundle. This shard ({next_shard}) is next.")
 
             if not skip_replacements:
                 await self.replace_stopped_shard(ctx, shard, do_prune=True)
