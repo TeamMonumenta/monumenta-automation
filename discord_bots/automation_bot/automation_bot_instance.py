@@ -2283,14 +2283,14 @@ If --debug argument is specified, will not stop dungeon shard before copying
             await self.display(ctx, mention)
 
     async def action_prepare_update_bundle(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
-        '''prepare update bundle <version> [--debug] [--skip-commit] [--skip-replacements] [--skip-generation]
+        '''prepare update bundle <version> [--debug] [--skip-commit] [--skip-replacements]
 
 Does several things:
 - Deletes any existing update bundle
 - Commits the data folder, runs autoformat on the data folder, printing errors, commits the autoformat, and tags the commit with <version> (skipped by --skip-commit)
 - Stops valley, isles, ring and dungeon one at a time, and while each is stopped runs replacements on it (skipped by --skip-replacements) and copies it
 - Runs replacements on structures (skipped by --skip-replacements)
-- Generates dungeon instances from the dungeon copy (skipped by --skip-generation)
+- Generates dungeon instances from the dungeon copy
 - Packages up the update bundle
 
 If specified, --debug implies --skip-format, and --skip-replacements. Shards will not be stopped before copying data.
@@ -2302,7 +2302,6 @@ Must be run before starting the update on the play server
         debug = False
         skip_commit = False
         skip_replacements = False
-        skip_generation = False
         version = None
         args = message.content[len(config.PREFIX + cmd) + 1:].strip().split(" ")
 
@@ -2321,10 +2320,6 @@ Must be run before starting the update on the play server
         if "--skip-replacements" in args or skip_replacements:
             skip_replacements = True
             await self.display(ctx, "--skip-replacements mode enabled! Will not run replacements")
-
-        if "--skip-generation" in args or skip_generation:
-            skip_generation = True
-            await self.display(ctx, "--skip-generation mode enabled! Will not run instance generation. **This probably isn't what you want.**")
 
         # Check the version before warning anyone
         if not skip_commit:
@@ -2412,8 +2407,7 @@ Must be run before starting the update on the play server
                 await self.replace_stopped_shard(ctx, shard, do_prune=True)
 
             if shard == "dungeon":
-                if not skip_generation:
-                    await self.copy_dungeon_for_generation(ctx)
+                await self.copy_dungeon_for_generation(ctx)
             else:
                 await self.display(ctx, f"Copying {shard}...")
                 await self.run(ctx, f"mkdir -p /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}")
@@ -2433,8 +2427,7 @@ Must be run before starting the update on the play server
             await self.run(ctx, ['git', 'commit', '-m', "Update bundle post replacements", '-s'], ret=[0, 1])
             await self.run(ctx, ['git', 'tag', version])
 
-        if not skip_generation:
-            await self.generate_instances_from_copy(ctx)
+        await self.generate_instances_from_copy(ctx)
 
         await self.display(ctx, "Copying purgatory...")
         await self.run(ctx, "cp -a /home/epic/project_epic/purgatory /home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
