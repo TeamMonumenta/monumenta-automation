@@ -418,15 +418,11 @@ if __name__ == '__main__':
             for world_path in World.enumerate_worlds(worlds_path):
                 worlds.append(world_path)
 
-        for world_path in worlds:
-            world = World(world_path)
-            timings.nextStep("Loaded world")
+        generator = World.iter_regions_parallel_in_worlds([World(world_path) for world_path in worlds], process_region, err_func, num_processes=num_threads, initializer=process_init, initargs=(replace_mgr, dry_run, force, min_x, min_y, min_z, max_x, max_y, max_z, save_all_chunks))
+        replacements, replacements_log, replacements_msgs = merge_log_tuples(generator, replacements_log, replacements_msgs)
+        num_replacements += replacements
 
-            generator = world.iter_regions_parallel(process_region, err_func, num_processes=num_threads, initializer=process_init, initargs=(replace_mgr, dry_run, force, min_x, min_y, min_z, max_x, max_y, max_z, save_all_chunks))
-            replacements, replacements_log, replacements_msgs = merge_log_tuples(generator, replacements_log, replacements_msgs)
-            num_replacements += replacements
-
-            timings.nextStep(f"World replacements done, {replacements} replacements")
+        timings.nextStep(f"World replacements done, {replacements} replacements")
 
     if schematics_path:
         # Note: autosave=False is because we only save schematics that had some item replacements in them

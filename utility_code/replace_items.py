@@ -146,16 +146,13 @@ if __name__ == '__main__':
                 eprint(f"World path '{world_path}' does not exist")
                 arg_parser.print_help(file=sys.stderr)
 
-            world = World(world_path)
-            timings.nextStep("Loaded world")
+        generator = World.iter_regions_parallel_in_worlds([World(world_path) for world_path in worlds], process_region, err_func, num_processes=num_threads, initializer=process_init, initargs=(item_replace_manager, dry_run, min_x, min_y, min_z, max_x, max_y, max_z, save_all_chunks))
+        replacements = 0
+        for x in generator:
+            replacements += x
+        num_replacements += replacements
 
-            generator = world.iter_regions_parallel(process_region, err_func, num_processes=num_threads, initializer=process_init, initargs=(item_replace_manager, dry_run, min_x, min_y, min_z, max_x, max_y, max_z, save_all_chunks))
-            replacements = 0
-            for x in generator:
-                replacements += x
-            num_replacements += replacements
-
-            timings.nextStep(f"World replacements done, {replacements} replacements")
+        timings.nextStep(f"World replacements done, {replacements} replacements")
 
     if schematics_path:
         # Note: autosave=False is because we only save schematics that had some item replacements in them
