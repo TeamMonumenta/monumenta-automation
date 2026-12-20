@@ -31,7 +31,7 @@ channels:
     # monumenta-bot (dev discord)
     - 420045459177078795
 
-cpu_count: 4
+cpu_count: 12
 
 # build-status (dev discord)
 status_channel: 1201184258279079967
