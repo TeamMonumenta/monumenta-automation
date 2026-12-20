@@ -186,6 +186,28 @@ class World():
 
         yield from process_in_parallel(parallel_args, num_processes=num_processes, initializer=initializer, initargs=initargs)
 
+    @staticmethod
+    def iter_regions_parallel_in_worlds(worlds, func, err_func, num_processes=4, min_x=-math.inf, min_y=-math.inf, min_z=-math.inf, max_x=math.inf, max_y=math.inf, max_z=math.inf, region_types=(Region, EntitiesRegion), additional_args=(), initializer=None, initargs=(), read_only=False): # TODO: PoiRegion
+        """Iterates the regions of several worlds in parallel, using one pool of processes for all of them.
+
+        Otherwise the same as iter_regions_parallel(), except that results come back largest region file first.
+
+        A shard has dozens of mostly small worlds. With a pool for each world, the workers would sit
+        idle while each world's last region finished; with one pool they stay busy until the end.
+        The largest region files start first, so that none of them is left running alone at the end.
+        """
+
+        regions = []
+        for world in worlds:
+            regions += world.enumerate_regions(min_x=min_x, min_y=min_y, min_z=min_z, max_x=max_x, max_y=max_y, max_z=max_z, region_types=region_types)
+        regions.sort(key=lambda region: os.path.getsize(region[0]), reverse=True)
+
+        parallel_args = []
+        for full_path, rx, rz, region_type in regions:
+            parallel_args.append((_create_region_lambda, (region_type, full_path, rx, rz, read_only), None, None, func, err_func, additional_args))
+
+        yield from process_in_parallel(parallel_args, num_processes=num_processes, initializer=initializer, initargs=initargs)
+
     def get_region(self, rx, rz, read_only=False, region_type=Region):
         """
         Get and return a region file of the specified type.
