@@ -26,3 +26,8 @@ apiServer:
   #   value: 192.168.30.17
   - name: "service-node-port-range"
     value: 30000-32767
+controllerManager:
+  extraArgs:
+  # Cilium assigns pod IPs itself (cluster-pool IPAM), so the controller manager must not
+  - name: "allocate-node-cidrs"
+    value: "false"

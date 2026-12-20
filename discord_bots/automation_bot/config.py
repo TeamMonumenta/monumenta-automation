@@ -44,6 +44,9 @@ class Config():
         with open(self.CONFIG_PATH, 'r') as ymlfile:
             bot_config = yaml.load(ymlfile, Loader=yaml.FullLoader)
 
+        # The auth file can replace top-level values of the config, for a copy of a bot running somewhere else
+        bot_config.update(bot_auth.get("config_overrides", {}))
+
         logging.info("\nBot Configuration: %s\n", pformat(bot_config))
 
         self.PREFIX = bot_config["prefix"]

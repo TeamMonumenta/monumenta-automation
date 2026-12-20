@@ -430,11 +430,22 @@ class DictWithDefault(dict):
 NON_PLAIN_REGEX = re.compile('[^ -~]')
 
 
-def update_plain_tag(item_nbt: nbt.TagCompound) -> None:
+def _plain_text(formatted_str):
+    plain_str = parse_name_possibly_json(formatted_str, remove_color=True)
+    return NON_PLAIN_REGEX.sub('', plain_str).strip()
+
+
+def _is_tag_string(tag, value):
+    return type(tag) is nbt.TagString and tag.value == value
+
+
+def update_plain_tag(item_nbt: nbt.TagCompound) -> bool:
     """Given a Minecraft item's tag, (re)generate tag.plain.
 
     tag.plain stores the unformatted version of formatted text on items.
+    Returns True if tag.plain changed.
     """
+    changed = False
     for formatted_path, plain_subpath_parts, is_multipath in (
             ('display.Name', ['display', 'Name'], False),
             ('display.Lore[]', ['display', 'Lore'], True),
@@ -450,23 +461,31 @@ def update_plain_tag(item_nbt: nbt.TagCompound) -> None:
             for plain_subpath in plain_subpath_parts[:-1]:
                 if not plain_subtag.has_path(plain_subpath):
                     plain_subtag.value[plain_subpath] = nbt.TagCompound({})
+                    changed = True
                 plain_subtag = plain_subtag.at_path(plain_subpath)
             plain_subpath = plain_subpath_parts[-1]
+            existing = plain_subtag.value.get(plain_subpath, None)
 
             if is_multipath:
-                plain_subtag.value[plain_subpath] = nbt.TagList([])
-                for formatted in item_nbt.iter_multipath(formatted_path):
-                    formatted_str = formatted.value
-                    plain_str = parse_name_possibly_json(formatted_str, remove_color=True)
-                    plain_str = NON_PLAIN_REGEX.sub('', plain_str).strip()
-                    plain_subtag.at_path(plain_subpath).value.append(nbt.TagString(plain_str))
+                plain_strs = [_plain_text(formatted.value) for formatted in item_nbt.iter_multipath(formatted_path)]
+                # Leave the list alone if it already holds exactly these strings, one per line in the same order,
+                # so that an item whose plain text is already right isn't reported as changed
+                if (
+                    type(existing) is nbt.TagList and len(existing.value) == len(plain_strs)
+                    and all(_is_tag_string(tag, plain_str) for tag, plain_str in zip(existing.value, plain_strs))
+                ):
+                    continue
+                plain_subtag.value[plain_subpath] = nbt.TagList([nbt.TagString(plain_str) for plain_str in plain_strs])
 
             else: # Single path, not multipath
-                formatted = item_nbt.at_path(formatted_path)
-                formatted_str = formatted.value
-                plain_str = parse_name_possibly_json(formatted_str, remove_color=True)
-                plain_str = NON_PLAIN_REGEX.sub('', plain_str).strip()
+                plain_str = _plain_text(item_nbt.at_path(formatted_path).value)
+                if _is_tag_string(existing, plain_str):
+                    continue
                 plain_subtag.value[plain_subpath] = nbt.TagString(plain_str)
+
+            changed = True
+
+    return changed
 
 
 def mark_dirty(item):
