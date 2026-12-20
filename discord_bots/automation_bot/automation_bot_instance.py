@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
+import contextlib
 from email.utils import parsedate_to_datetime
 import json
 import logging
@@ -1178,6 +1179,33 @@ class AutomationBotInstance(commands.Cog):
         }
         await self._socket.send_packet_async("*", "monumenta.eventbroadcast.update", event_data)
 
+    @contextlib.asynccontextmanager
+    async def maintenance_tablist_alert(self, stop_time, enabled=True):
+        """Shows scheduled maintenance in the tab list for as long as the `async with` block runs
+
+It counts down to stop_time, then shows maintenance as in progress. The plugin drops an event from the
+tab list three minutes after its last update, so the event is sent again every 30 seconds."""
+        if not enabled:
+            yield
+            return
+
+        async def keep_sending():
+            while True:
+                seconds_left = max(0, int((stop_time - datetime.now(timezone.utc)).total_seconds()))
+                try:
+                    await self.send_tablist_event("SCHEDULED_MAINTENANCE", seconds_left)
+                except Exception as e:
+                    # A missed update is fixed by the next one; don't let it end the alert
+                    logger.warning("Failed to send the maintenance tab list event: %s", e)
+                await asyncio.sleep(30)
+
+        sender = asyncio.create_task(keep_sending())
+        try:
+            yield
+        finally:
+            sender.cancel()
+            await self.send_tablist_event("SCHEDULED_MAINTENANCE", -1)
+
     async def broadcast_command(self, cmd, server_type="minecraft", shard="*"):
         """Broadcasts a command to all servers"""
         data = {
@@ -1187,9 +1215,9 @@ class AutomationBotInstance(commands.Cog):
             data["server_type"] = server_type
         await self._socket.send_packet_async(shard, "monumentanetworkrelay.command", data)
 
-    async def broadcast_json_msg(self, json_msg):
-        """Broadcasts a command to all servers"""
-        await self.broadcast_command("tellraw @a[all_worlds=true] " + json.dumps(json_msg, ensure_ascii=False, separators=(',', ':')))
+    async def broadcast_json_msg(self, json_msg, shard="*"):
+        """Broadcasts a message to all players on all servers, or only on the given shard"""
+        await self.broadcast_command("tellraw @a[all_worlds=true] " + json.dumps(json_msg, ensure_ascii=False, separators=(',', ':')), shard=shard)
 
     async def _gameplay_event_summary(self):
         msg = []
@@ -2241,43 +2269,56 @@ If --debug argument is specified, will not stop dungeon shard before copying
 
         await self.generate_instances_internal(ctx, mention=message.author.mention, debug=debug, owner=message)
 
-    async def generate_instances_internal(self, ctx: discord.ext.commands.Context, mention=None, debug=False, owner=None):
-        '''Internals of {cmdPrefix}generate instances'''
-
+    async def clear_tmpreset(self, ctx: discord.ext.commands.Context):
+        """Deletes the previous update bundle's work folder"""
         await self.display(ctx, "Cleaning up old weekly update data...")
         await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpreset", None)
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset")
+
+    async def copy_dungeon_for_generation(self, ctx: discord.ext.commands.Context):
+        """Copies the dungeon shard for instance generation; the shard should be stopped"""
+        await self.display(ctx, "Copying the dungeon master copies...")
+        await self.run(ctx, "cp -a /home/epic/project_epic/dungeon /home/epic/5_SCRATCH/tmpreset/dungeon")
+
+    async def generate_instances_from_copy(self, ctx: discord.ext.commands.Context):
+        """Generates dungeon instances from the copy made by copy_dungeon_for_generation, then deletes the copy"""
+        await self.display(ctx, "Generating dungeon instances (this may take a while)...")
+        # Straight into TEMPLATE, because when prepare update bundle calls this it already holds the overworld shards
+        instance_gen_arg = " --dungeon-path /home/epic/5_SCRATCH/tmpreset/dungeon/ --out-folder /home/epic/5_SCRATCH/tmpreset/TEMPLATE/"
+        await self.run(ctx, os.path.join(_top_level, "utility_code/dungeon_instance_gen.py") + instance_gen_arg)
+
+        await self.display(ctx, "Cleaning up instance generation temp files...")
+        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpreset/dungeon")
+        await self.display(ctx, "Dungeon instance generation complete!")
+
+    async def generate_instances_internal(self, ctx: discord.ext.commands.Context, mention=None, debug=False, owner=None):
+        '''Internals of {cmdPrefix}generate instances'''
+
+        await self.clear_tmpreset(ctx)
 
         if not debug:
             await self.display(ctx, "Stopping the dungeon shard...")
             await self.stop(ctx, "dungeon", owner=owner)
 
-        await self.display(ctx, "Copying the dungeon master copies...")
-        await self.run(ctx, "cp -a /home/epic/project_epic/dungeon /home/epic/5_SCRATCH/tmpreset/dungeon")
+        await self.copy_dungeon_for_generation(ctx)
 
         if not debug:
             await self.display(ctx, "Restarting the dungeon shard...")
             await self.start(ctx, "dungeon", wait=False, owner=owner)
 
-        await self.display(ctx, "Generating dungeon instances (this may take a while)...")
-        instance_gen_arg = " --dungeon-path /home/epic/5_SCRATCH/tmpreset/dungeon/ --out-folder /home/epic/5_SCRATCH/tmpreset/dungeons-out/"
-        await self.run(ctx, os.path.join(_top_level, "utility_code/dungeon_instance_gen.py") + instance_gen_arg)
-        await self.run(ctx, "mv /home/epic/5_SCRATCH/tmpreset/dungeons-out /home/epic/5_SCRATCH/tmpreset/TEMPLATE")
-
-        await self.display(ctx, "Cleaning up instance generation temp files...")
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpreset/dungeon")
-        await self.display(ctx, "Dungeon instance generation complete!")
+        await self.generate_instances_from_copy(ctx)
         if mention is not None:
             await self.display(ctx, mention)
 
     async def action_prepare_update_bundle(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
-        '''prepare update bundle <version> [--debug] [--skip-commit] [--skip-replacements] [--skip-generation]
+        '''prepare update bundle <version> [--debug] [--skip-commit] [--skip-replacements]
 
 Does several things:
 - Deletes any existing update bundle
 - Commits the data folder, runs autoformat on the data folder, printing errors, commits the autoformat, and tags the commit with <version> (skipped by --skip-commit)
-- Runs replacements on valley/isles/dungeon/structures (skipped by --skip-replacements)
-- Runs {cmdPrefix}generate instances (skipped by --skip-generation)
+- Stops valley, isles, ring and dungeon one at a time, and while each is stopped runs replacements on it (skipped by --skip-replacements) and copies it
+- Runs replacements on structures (skipped by --skip-replacements)
+- Generates dungeon instances from the dungeon copy
 - Packages up the update bundle
 
 If specified, --debug implies --skip-format, and --skip-replacements. Shards will not be stopped before copying data.
@@ -2289,7 +2330,6 @@ Must be run before starting the update on the play server
         debug = False
         skip_commit = False
         skip_replacements = False
-        skip_generation = False
         version = None
         args = message.content[len(config.PREFIX + cmd) + 1:].strip().split(" ")
 
@@ -2308,10 +2348,6 @@ Must be run before starting the update on the play server
         if "--skip-replacements" in args or skip_replacements:
             skip_replacements = True
             await self.display(ctx, "--skip-replacements mode enabled! Will not run replacements")
-
-        if "--skip-generation" in args or skip_generation:
-            skip_generation = True
-            await self.display(ctx, "--skip-generation mode enabled! Will not run instance generation. **This probably isn't what you want.**")
 
         # Check the version before warning anyone
         if not skip_commit:
@@ -2335,163 +2371,152 @@ Must be run before starting the update on the play server
                 await self.display(ctx, message.author.mention)
                 return
 
+        # Stopped one at a time, in this order
+        bundle_shards = ["valley", "isles", "ring", "dungeon"]
+
+        async def warn_shard_is_next(shard, text):
+            """Tells the players on one shard that it's the next to be stopped"""
+            await self.broadcast_json_msg([
+                "",
+                {"text": "[Alert] ", "color":"red"},
+                {"text": text, "color":"white"},
+                {"text": " Please wrap up what you're doing.", "color":"red"},
+            ], shard=shard)
+            await self.broadcast_command("execute as @a[all_worlds=true] at @s run playsounds @s @s master sound minecraft:entity.ravager.celebrate 1.0 2.0 1", shard=shard)
+
         tz = timezone.utc
         now = datetime.now(tz)
         second = timedelta(seconds=1)
         seconds_delay = 60
         stop_time = now + timedelta(seconds=seconds_delay)
-        if not skip_replacements:
-            await self.send_tablist_event("SCHEDULED_MAINTENANCE", ((stop_time - now) / second) // 1)
-            await self.broadcast_json_msg([
-                "",
-                {"text": "[Alert] ", "color":"red"},
-                {"text": f"We're preparing an update bundle in {seconds_delay} seconds. The ", "color":"white"},
-                {"text": "overworld and dungeon", "color":"red"},
-                {"text": " shards will be stopped temporarily. Other shards remain available.", "color":"white"},
-            ])
-            await self.broadcast_command("execute as @a[all_worlds=true] at @s run playsounds @s @s master sound minecraft:entity.ravager.celebrate 1.0 2.0 1")
-        elif not debug:
-            await self.send_tablist_event("SCHEDULED_MAINTENANCE", ((stop_time - now) / second) // 1)
-            await self.broadcast_json_msg([
-                "",
-                {"text": "[Alert] ", "color":"red"},
-                {"text": f"We're preparing an update bundle in {seconds_delay} seconds. The ", "color":"white"},
-                {"text": "overworld", "color":"red"},
-                {"text": " shards will be stopped temporarily. Other shards remain available.", "color":"white"},
-            ])
-            await self.broadcast_command("execute as @a[all_worlds=true] at @s run playsounds @s @s master sound minecraft:entity.ravager.celebrate 1.0 2.0 1")
 
-        async def await_warning_delay():
-            await self.display(ctx, "Giving devs time to wrap up what they're doing")
-            remaining_seconds = (stop_time - datetime.now(tz)) / timedelta(seconds=1)
-            if remaining_seconds <= 0:
-                return
+        # Shown in the tab list from the announcement until the bundle is finished
+        async with self.maintenance_tablist_alert(stop_time, enabled=not debug):
+            if not debug:
+                await self.broadcast_json_msg([
+                    "",
+                    {"text": "[Alert] ", "color":"red"},
+                    {"text": f"We're preparing an update bundle in {seconds_delay} seconds. These shards will be stopped one at a time, in this order: ", "color":"white"},
+                    {"text": ", ".join(bundle_shards), "color":"red"},
+                    {"text": ". Other shards remain available.", "color":"white"},
+                ])
+                await self.broadcast_command("execute as @a[all_worlds=true] at @s run playsounds @s @s master sound minecraft:entity.ravager.celebrate 1.0 2.0 1")
+                await warn_shard_is_next(bundle_shards[0], f"This shard ({bundle_shards[0]}) is the first to be stopped, in {seconds_delay} seconds.")
 
-            try:
-                async with asyncio.timeout(remaining_seconds):
-                    while True:
-                        await asyncio.sleep(3)
-                        remaining_seconds = (stop_time - datetime.now(tz)) / second
-                        await self.send_tablist_event("SCHEDULED_MAINTENANCE", remaining_seconds)
-            except TimeoutError:
-                pass
+            async def await_warning_delay():
+                await self.display(ctx, "Giving devs time to wrap up what they're doing")
+                remaining_seconds = (stop_time - datetime.now(tz)) / second
+                if remaining_seconds > 0:
+                    await asyncio.sleep(remaining_seconds)
 
-        if not skip_commit:
-            await self.cd(ctx, '/home/epic/project_epic/server_config/data')
-            await self.run(ctx, GIT_ADD_ALL)
-            await self.run(ctx, ['git', 'commit', '-m', "Update bundle pre autoformat", '-s'], ret=[0, 1])
-            await self.run(ctx, os.path.join(_top_level, "utility_code/autoformat_cleanup_loot_tables_and_quests.py"), displayOutput=True)
-            await self.cd(ctx, '/home/epic/project_epic/server_config/data')
-            await self.run(ctx, GIT_ADD_ALL)
-            await self.run(ctx, ['git', 'commit', '-m', "Update bundle post autoformat", '-s'], ret=[0, 1])
+            if not skip_commit:
+                await self.cd(ctx, '/home/epic/project_epic/server_config/data')
+                await self.run(ctx, GIT_ADD_ALL)
+                await self.run(ctx, ['git', 'commit', '-m', "Update bundle pre autoformat", '-s'], ret=[0, 1])
+                await self.run(ctx, os.path.join(_top_level, "utility_code/autoformat_cleanup_loot_tables_and_quests.py"), displayOutput=True)
+                await self.cd(ctx, '/home/epic/project_epic/server_config/data')
+                await self.run(ctx, GIT_ADD_ALL)
+                await self.run(ctx, ['git', 'commit', '-m', "Update bundle post autoformat", '-s'], ret=[0, 1])
 
-        if not skip_replacements:
-            await await_warning_delay()
-            await self.run_replacements_internal(ctx, ["valley", "isles", "ring", "dungeon", "structures"], do_prune=True, owner=message)
+            # Worlds copied from each overworld shard into the bundle
+            overworld_worlds = {
+                "valley": ["Project_Epic-valley", "azacor", "koal", "sanctum", "snowspirit", "verdant", "quests"],
+                "isles": ["Project_Epic-isles", "mist", "remorse", "quests"],
+                "ring": ["Project_Epic-ring", "ampedcoven", "aurora", "godspore", "intruder", "land_of_storms", "portal", "quests", "ruin", "skr"],
+            }
 
-        if not skip_commit:
-            await self.cd(ctx, '/home/epic/project_epic/server_config/data')
-            await self.run(ctx, GIT_ADD_ALL)
-            await self.run(ctx, ['git', 'commit', '-m', "Update bundle post replacements", '-s'], ret=[0, 1])
-            await self.run(ctx, ['git', 'tag', version])
+            await self.clear_tmpreset(ctx)
 
-        if not skip_generation:
-            await self.generate_instances_internal(ctx, debug=debug, owner=message)
+            if not debug:
+                await await_warning_delay()
 
-        if not debug:
-            await self.display(ctx, "Stopping valley, isles, ring...")
-            await await_warning_delay()
-            await self.stop(ctx, ["valley", "isles", "ring"], owner=message)
+            # Each shard is stopped once. While it's stopped, its replacements run, and then it's copied: the overworld
+            # shards into the bundle, and the dungeon shard to a work folder that instances are generated from below.
+            # --debug copies the shards without stopping them.
+            for i, shard in enumerate(bundle_shards):
+                if not debug:
+                    await self.display(ctx, f"Stopping the {shard} shard...")
+                    await self.stop(ctx, shard, owner=message)
 
-        await self.display(ctx, "Copying valley...")
-        await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/Project_Epic-valley /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/azacor /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/koal /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/sanctum /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/snowspirit /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/verdant /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/quests /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
+                    # Its players were warned before it went down; warn the next shard's players now
+                    if i + 1 < len(bundle_shards):
+                        next_shard = bundle_shards[i + 1]
+                        await warn_shard_is_next(next_shard, f"{shard} has been stopped for the update bundle. This shard ({next_shard}) is next.")
 
-        if not debug:
-            await self.display(ctx, "Restarting the valley shard...")
-            await self.start(ctx, "valley", wait=False, owner=message)
+                if not skip_replacements:
+                    await self.replace_stopped_shard(ctx, shard, do_prune=True)
 
-        await self.display(ctx, "Copying isles...")
-        await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset/TEMPLATE/isles")
-        await self.run(ctx, "cp -a /home/epic/project_epic/isles/Project_Epic-isles /home/epic/5_SCRATCH/tmpreset/TEMPLATE/isles/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/isles/mist /home/epic/5_SCRATCH/tmpreset/TEMPLATE/isles/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/isles/remorse /home/epic/5_SCRATCH/tmpreset/TEMPLATE/isles/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/isles/quests /home/epic/5_SCRATCH/tmpreset/TEMPLATE/isles/")
+                if shard == "dungeon":
+                    await self.copy_dungeon_for_generation(ctx)
+                else:
+                    await self.display(ctx, f"Copying {shard}...")
+                    await self.run(ctx, f"mkdir -p /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}")
+                    for world in overworld_worlds[shard]:
+                        await self.run(ctx, f"cp -a /home/epic/project_epic/{shard}/{world} /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/")
 
-        if not debug:
-            await self.display(ctx, "Restarting the isles shard...")
-            await self.start(ctx, "isles", wait=False, owner=message)
+                if not debug:
+                    # Nothing after this needs the shard, so don't wait for it to come up
+                    await self.display(ctx, f"Starting the {shard} shard again, without waiting for it...")
+                    await self.start(ctx, shard, wait=False, owner=message)
 
-        await self.display(ctx, "Copying ring...")
-        await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/Project_Epic-ring /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/ampedcoven /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/aurora /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/godspore /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/intruder /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/land_of_storms /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/portal /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/quests /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/ruin /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/skr /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
+            if not skip_replacements:
+                await self.replace_structures(ctx)
 
-        if not debug:
-            await self.display(ctx, "Restarting the ring shards...")
-            await self.start(ctx, "ring", wait=False, owner=message)
+            if not skip_commit:
+                await self.cd(ctx, '/home/epic/project_epic/server_config/data')
+                await self.run(ctx, GIT_ADD_ALL)
+                await self.run(ctx, ['git', 'commit', '-m', "Update bundle post replacements", '-s'], ret=[0, 1])
+                await self.run(ctx, ['git', 'tag', version])
 
-        await self.display(ctx, "Copying purgatory...")
-        await self.run(ctx, "cp -a /home/epic/project_epic/purgatory /home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
+            await self.generate_instances_from_copy(ctx)
 
-        await self.display(ctx, "Sanitizing R1's items area...")
-        await self.run(ctx, os.path.join(_top_level, "utility_code/sanitize_world.py") + " --world /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/Project_Epic-valley --pos1 1140,0,2564 --pos2 1275,123,2811")
-        await self.display(ctx, "Sanitizing R2's items area...")
-        await self.run(ctx, os.path.join(_top_level, "utility_code/sanitize_world.py") + " --world /home/epic/5_SCRATCH/tmpreset/TEMPLATE/isles/Project_Epic-isles --pos1 1140,0,2564 --pos2 1275,123,2811")
-        await self.display(ctx, "Sanitizing R3's items area...")
-        await self.run(ctx, os.path.join(_top_level, "utility_code/sanitize_world.py") + " --world /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/Project_Epic-ring --pos1 1140,0,2564 --pos2 1275,123,2811")
+            await self.display(ctx, "Copying purgatory...")
+            await self.run(ctx, "cp -a /home/epic/project_epic/purgatory /home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
 
-        # Delete old versions of symlinked plugin/mod jars so they don't pile up and get copied into the bundle
-        await self.display(ctx, "Cleaning up old plugin and mod jars...")
-        await self.run(ctx, os.path.join(_top_level, "utility_code/plugins_symlink_cleanup.py") + " /home/epic/project_epic/server_config/plugins")
-        await self.run(ctx, os.path.join(_top_level, "utility_code/plugins_symlink_cleanup.py") + " /home/epic/project_epic/server_config/mods")
+            await self.display(ctx, "Sanitizing R1's items area...")
+            await self.run(ctx, os.path.join(_top_level, "utility_code/sanitize_world.py") + " --world /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/Project_Epic-valley --pos1 1140,0,2564 --pos2 1275,123,2811")
+            await self.display(ctx, "Sanitizing R2's items area...")
+            await self.run(ctx, os.path.join(_top_level, "utility_code/sanitize_world.py") + " --world /home/epic/5_SCRATCH/tmpreset/TEMPLATE/isles/Project_Epic-isles --pos1 1140,0,2564 --pos2 1275,123,2811")
+            await self.display(ctx, "Sanitizing R3's items area...")
+            await self.run(ctx, os.path.join(_top_level, "utility_code/sanitize_world.py") + " --world /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/Project_Epic-ring --pos1 1140,0,2564 --pos2 1275,123,2811")
 
-        await self.display(ctx, "Copying server_config...")
-        await self.run(ctx, "cp -a /home/epic/project_epic/server_config /home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
+            # Delete old versions of symlinked plugin/mod jars so they don't pile up and get copied into the bundle
+            await self.display(ctx, "Cleaning up old plugin and mod jars...")
+            await self.run(ctx, os.path.join(_top_level, "utility_code/plugins_symlink_cleanup.py") + " /home/epic/project_epic/server_config/plugins")
+            await self.run(ctx, os.path.join(_top_level, "utility_code/plugins_symlink_cleanup.py") + " /home/epic/project_epic/server_config/mods")
 
-        # This collection of git commands creates a "blobless" clone of the data repo for deployment to the play server
-        # This is much smaller than the full repo, only containing the current working set & commit history
-        # All local changes and index are preserved exactly as if it was a full copy
-        # To check out or interact with files on other branches, will require a way to authenticate against the minecraft-data git repo
-        await self.display(ctx, "Compacting data git repo...")
-        await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset/TEMPLATE/server_config")
-        await self.run(ctx, "mv data data.orig")
-        if debug:
-            await self.run(ctx, "du -hs data.orig")
-        await self.run(ctx, "git config --global uploadpack.allowFilter true")
-        await self.run(ctx, "git clone --no-local --filter=blob:none --no-checkout data.orig data")
-        if debug:
-            await self.run(ctx, "du -hs data")
-        await self.run(ctx, "rsync -a --exclude=.git data.orig/ data/")
-        if debug:
-            await self.run(ctx, "du -hs data")
-        await self.cd(ctx, "data")
-        await self.run(ctx, "git reset .", suppressStdErr=True)
-        await self.run(ctx, "git remote set-url origin git@github.com:TeamMonumenta/minecraft-data.git")
-        await self.cd(ctx, "..")
-        await self.run(ctx, "rm -rf data.orig")
-        if debug:
-            await self.run(ctx, "du -hs data")
+            await self.display(ctx, "Copying server_config...")
+            await self.run(ctx, "cp -a /home/epic/project_epic/server_config /home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
 
-        await self.display(ctx, "Packaging up update bundle...")
-        await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset")
-        await self.run(ctx, "rm -f /home/epic/4_SHARED/project_epic_build_template.tgz")
-        await self.run(ctx, ["tar", "-I", "pigz --best", "-cf", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz", "TEMPLATE"])
-        await self.run(ctx, ["mv", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz", "/home/epic/4_SHARED/project_epic_build_template.tgz"])
+            # This collection of git commands creates a "blobless" clone of the data repo for deployment to the play server
+            # This is much smaller than the full repo, only containing the current working set & commit history
+            # All local changes and index are preserved exactly as if it was a full copy
+            # To check out or interact with files on other branches, will require a way to authenticate against the minecraft-data git repo
+            await self.display(ctx, "Compacting data git repo...")
+            await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset/TEMPLATE/server_config")
+            await self.run(ctx, "mv data data.orig")
+            if debug:
+                await self.run(ctx, "du -hs data.orig")
+            await self.run(ctx, "git config --global uploadpack.allowFilter true")
+            await self.run(ctx, "git clone --no-local --filter=blob:none --no-checkout data.orig data")
+            if debug:
+                await self.run(ctx, "du -hs data")
+            await self.run(ctx, "rsync -a --exclude=.git data.orig/ data/")
+            if debug:
+                await self.run(ctx, "du -hs data")
+            await self.cd(ctx, "data")
+            await self.run(ctx, "git reset .", suppressStdErr=True)
+            await self.run(ctx, "git remote set-url origin git@github.com:TeamMonumenta/minecraft-data.git")
+            await self.cd(ctx, "..")
+            await self.run(ctx, "rm -rf data.orig")
+            if debug:
+                await self.run(ctx, "du -hs data")
+
+            await self.display(ctx, "Packaging up update bundle...")
+            await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset")
+            await self.run(ctx, "rm -f /home/epic/4_SHARED/project_epic_build_template.tgz")
+            await self.run(ctx, ["tar", "-I", "pigz --best", "-cf", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz", "TEMPLATE"])
+            await self.run(ctx, ["mv", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz", "/home/epic/4_SHARED/project_epic_build_template.tgz"])
 
         await self.display(ctx, "Update bundle ready!")
         await self.display(ctx, message.author.mention)
@@ -3483,39 +3508,48 @@ Syntax:
 
         for shard in replace_shards:
             if shard == "structures":
-                base_backup_name = f"/home/epic/0_OLD_BACKUPS/0_AUTOMATED_REPLACEMENTS/structures_pre_entity_loot_updates_{datestr()}"
-
-                await self.display(ctx, "Running replacements on structures")
-                await self.cd(ctx, "/home/epic/project_epic/server_config/data")
-                await self.run(ctx, ["tar", "-I", "pigz --best", "-cf", f"{base_backup_name}.tgz", "structures"])
-                await self.cd(ctx, "/home/epic/project_epic/server_config/data")
-                await self.run(ctx, os.path.join(_top_level, "utility_code/replace_items.py --schematics structures --structures generated"))
-                await self.cd(ctx, "/home/epic/project_epic/server_config/data")
-                await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_mobs.py --schematics structures --structures generated --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json --logfile {base_backup_name}_mobs.yml"), displayOutput=True)
-
+                await self.replace_structures(ctx)
             else:
-                base_backup_name = f"/home/epic/0_OLD_BACKUPS/0_AUTOMATED_REPLACEMENTS/{shard}_pre_entity_loot_updates_{datestr()}"
-
-                if do_prune:
-                    await self.display(ctx, f"Running replacements and pruning world regions on shard {shard}")
-                else:
-                    await self.display(ctx, f"Running replacements on shard {shard}")
                 await self.stop(ctx, shard, owner=owner)
-                await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
-                await self.run(ctx, ["tar", f"--exclude={shard}/logs", f"--exclude={shard}/plugins", f"--exclude={shard}/cache", "-I", "pigz --best", "-cf", f"{base_backup_name}.tgz", shard])
-                if do_prune:
-                    await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
-                    await self.run(ctx, os.path.join(_top_level, f"utility_code/prune_empty_regions.py {shard}"))
-                    await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up - change again in case something else changed bot's directory
-                    await self.run(ctx, os.path.join(_top_level, f"utility_code/prune_empty_chunks.py {shard}"))
-                await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
-                await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_items.py --worlds {shard}"))
-                await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
-                await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_mobs.py --worlds {shard} --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json --logfile {base_backup_name}_mobs.yml"), displayOutput=True)
+                await self.replace_stopped_shard(ctx, shard, do_prune=do_prune)
                 await self.start(ctx, shard, owner=owner)
 
         if mention is not None:
             await self.display(ctx, mention)
+
+    async def replace_structures(self, ctx: discord.ext.commands.Context):
+        """Backs up the structures folder of the data repo, then runs item and mob replacements on it"""
+        base_backup_name = f"/home/epic/0_OLD_BACKUPS/0_AUTOMATED_REPLACEMENTS/structures_pre_entity_loot_updates_{datestr()}"
+
+        await self.display(ctx, "Running replacements on structures")
+        await self.cd(ctx, "/home/epic/project_epic/server_config/data")
+        await self.run(ctx, ["tar", "-I", "pigz --best", "-cf", f"{base_backup_name}.tgz", "structures"])
+        await self.cd(ctx, "/home/epic/project_epic/server_config/data")
+        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_items.py -j {config.CPU_COUNT} --schematics structures --structures generated"))
+        await self.cd(ctx, "/home/epic/project_epic/server_config/data")
+        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_mobs.py -j {config.CPU_COUNT} --schematics structures --structures generated --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json --logfile {base_backup_name}_mobs.yml"), displayOutput=True)
+
+    async def replace_stopped_shard(self, ctx: discord.ext.commands.Context, shard, do_prune=False):
+        """Backs up a shard, then runs item and mob replacements on it, pruning empty regions and chunks first if do_prune
+
+The shard must already be stopped; the caller starts it again"""
+        base_backup_name = f"/home/epic/0_OLD_BACKUPS/0_AUTOMATED_REPLACEMENTS/{shard}_pre_entity_loot_updates_{datestr()}"
+
+        if do_prune:
+            await self.display(ctx, f"Running replacements and pruning world regions on shard {shard}")
+        else:
+            await self.display(ctx, f"Running replacements on shard {shard}")
+        await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
+        await self.run(ctx, ["tar", f"--exclude={shard}/logs", f"--exclude={shard}/plugins", f"--exclude={shard}/cache", "-I", "pigz --best", "-cf", f"{base_backup_name}.tgz", shard])
+        if do_prune:
+            await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
+            await self.run(ctx, os.path.join(_top_level, f"utility_code/prune_empty_regions.py {shard}"))
+            await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up - change again in case something else changed bot's directory
+            await self.run(ctx, os.path.join(_top_level, f"utility_code/prune_empty_chunks.py -j {config.CPU_COUNT} {shard}"))
+        await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
+        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_items.py -j {config.CPU_COUNT} --worlds {shard}"))
+        await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
+        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_mobs.py -j {config.CPU_COUNT} --worlds {shard} --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json --logfile {base_backup_name}_mobs.yml"), displayOutput=True)
 
     async def action_find_loot_problems(self, ctx: discord.ext.commands.Context, _, __: discord.Message):
         '''Finds loot table problems
