@@ -4,3 +4,4 @@ reports
 .idea
 *.iml
 .DS_Store
+.pytest_cache

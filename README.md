@@ -48,7 +48,9 @@ While most of our automation code is written in Python for its ease of use, we h
 
 ## tests
 
-When making changes to weekly update, it is important to test those changes before they are used for real to avoid down time. These tests run on specific cases, such as troublesome items, or operations that have broken before, and tests them without running on all of our player data at once. This reduces testing time from about an hour to about a minute.
+When making changes to weekly update, it is important to test those changes before they are used for real to avoid down time. These tests run on specific cases, such as troublesome items, or operations that have broken before, and tests them without running on all of our player data at once.
+
+Run them all with `./run-tests` from the top of the repository; it ends with "All tests passed" or names what failed. It needs pypy3 with pytest (`pypy3 -m pip install --user pytest`) and cargo, and also runs quarry's tests. The fixture world in `tests/fixtures` is a few chunks of King's Valley and one player, so the tests read and write real data in the current format.
 
 ## utility_code
 
