@@ -110,6 +110,9 @@ class AutomationBotInstance(commands.Cog):
         # For raffle reactions
         self._rreact = rreact
 
+        # Tasks started by delete_in_background(), kept so they aren't garbage collected while running
+        self._background_deletes = set()
+
         self._always_listening_commands = [
             "list bots",
             "select",
@@ -241,6 +244,9 @@ class AutomationBotInstance(commands.Cog):
         self._zfs_snapshot_manager = None
         if config.ZFS_SNAPSHOT_MANAGER_CONFIG is not None:
             self._zfs_snapshot_manager = ZFSSnapshotManager(config.ZFS_SNAPSHOT_MANAGER_CONFIG["host"], config.ZFS_SNAPSHOT_MANAGER_CONFIG["port"])
+
+        # Reference to the post update backup task, kept so it isn't garbage collected while running
+        self._post_update_backup_task = None
 
         try:
             self._name = config.NAME
@@ -1205,6 +1211,43 @@ tab list three minutes after its last update, so the event is sent again every 3
         finally:
             sender.cancel()
             await self.send_tablist_event("SCHEDULED_MAINTENANCE", -1)
+
+    async def delete_in_background(self, ctx: discord.ext.commands.Context, path):
+        """Renames a directory to 0_DELETING_<name>_<random>, then deletes it in the background; does nothing if it doesn't exist
+
+The new name is in the same folder, so the rename is instant. Deleting a folder of old shards takes minutes, and nothing
+waits for it: it reports in the channel when it's done. A folder already named 0_DELETING_ is deleted without renaming.
+If the bot restarts first, the folder is left, and delete_leftovers_in_background() deletes it later."""
+        path = path.rstrip("/")
+        if not os.path.exists(path):
+            return
+        doomed = path
+        if not os.path.basename(path).startswith("0_DELETING_"):
+            doomed = os.path.join(os.path.dirname(path), f"0_DELETING_{os.path.basename(path)}_{uuid.uuid4().hex[:8]}")
+            await self.run(ctx, ["mv", path, doomed])
+        await self.display(ctx, f"Deleting {path} in the background")
+
+        async def delete():
+            try:
+                await self.run(ctx, ["rm", "-rf", doomed])
+                await self.display(ctx, f"Finished deleting {path}")
+            except Exception:
+                await self.display(ctx, f"**ERROR: Failed to delete {doomed}!**")
+                await self.display_verbatim(ctx, traceback.format_exc())
+
+        # asyncio keeps only a weak reference to a task, so the set holds it until it's done
+        task = asyncio.create_task(delete())
+        self._background_deletes.add(task)
+        task.add_done_callback(self._background_deletes.discard)
+
+    async def delete_leftovers_in_background(self, ctx: discord.ext.commands.Context, folder):
+        """Deletes the 0_DELETING_ folders in folder that no running delete is working on, left when the bot restarted"""
+        if self._background_deletes:
+            # A running delete may be working on one of these folders
+            return
+        for name in sorted(os.listdir(folder)):
+            if name.startswith("0_DELETING_"):
+                await self.delete_in_background(ctx, os.path.join(folder, name))
 
     async def broadcast_command(self, cmd, server_type="minecraft", shard="*"):
         """Broadcasts a command to all servers"""
@@ -2714,9 +2757,8 @@ You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
             await self.run(ctx, f"cp -a {self._shards['valley']}/banned-players.json /home/epic/4_SHARED/op-ban-sync/stage/")
             await self.run(ctx, f"cp -a {self._shards['valley']}/ops.json /home/epic/4_SHARED/op-ban-sync/stage/")
 
-        await self.display(ctx, "Deleting previous update data...")
         await self.cd(ctx, self._server_dir)
-        await self.run(ctx, "rm -rf 0_PREVIOUS")
+        await self.delete_in_background(ctx, f"{self._server_dir}/0_PREVIOUS")
         await self.run(ctx, "mkdir 0_PREVIOUS")
 
         await self.display(ctx, f"Moving [{' '.join(folders_to_update)}] to 0_PREVIOUS...")
@@ -3020,6 +3062,31 @@ DELETES DUNGEON CORE PROTECT DATA'''
         vote_raffle(raffle_seed, 'redis', raffle_results, dry_run=dry_run)
         await self.run(ctx, f"cat {raffle_results}", displayOutput=True)
 
+    async def backup_snapshot_task(self, ctx: discord.ext.commands.Context, snapshot_dir: str, folder_name: str, backup_path: str):
+        """Creates a backup archive of a ZFS snapshot directory, in the background
+
+        Deliberately does not change the bot's working directory (which is global to the whole bot),
+        so that other commands can be run while this is still going.
+        """
+        try:
+            # Post-update archives hold everything under one top-level folder named after the server
+            # directory (m17/server_config/..., m17/valley/...), as all the older ones in 1_ARCHIVE do. It keeps
+            # archives from different hosts and weeks apart when unpacked side by side, and postprocess_archive.sh
+            # and recombine_archive.sh rely on it: they re-pack an unpacked archive with `tar ... *`, which
+            # would leave out any top-level dotfiles if the contents weren't inside that folder.
+            # Tarring up the snapshot's '.' names the members ./whatever, so --transform renames them to
+            # folder_name/whatever. Its rh flags apply the rename to member names and hard link targets only - without them
+            # relative symlink targets would be rewritten too, which would break every plugin symlink.
+            # Written under another name and renamed when complete, so that a backup cut short (the bot
+            # restarting, say) can't be mistaken for a finished one
+            partial_path = f"{backup_path}.partial"
+            await self.run(ctx, ["tar", "--exclude=./0_PREVIOUS", "--exclude=./0_DELETING_*", "--transform", f"flags=rh;s|^\\.|{folder_name}|", "-I", "pigz --best", "-cf", partial_path, "-C", snapshot_dir, "."])
+            await self.run(ctx, ["mv", partial_path, backup_path])
+            await self.display(ctx, f"Post-update backup complete: `{backup_path}`")
+        except Exception:
+            await self.display(ctx, "**ERROR: Post-update backup failed!**")
+            await self.display_verbatim(ctx, traceback.format_exc())
+
     async def action_weekly_update(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''Dangerous!
 Performs the weekly update on the play server. Requires StopAndBackupAction.'''
@@ -3056,7 +3123,7 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
         if min_phase <= 2:
             files = os.listdir(self._server_dir)
             for f in files:
-                if f not in ["server_config", "0_PREVIOUS"] and f not in self._shards:
+                if f not in ["server_config", "0_PREVIOUS"] and f not in self._shards and not f.startswith("0_DELETING_"):
                     await self.display(ctx, f"ERROR: {self._server_dir} directory contains file {f} which will not be processed!")
                     await self.display(ctx, message.author.mention)
                     return
@@ -3064,15 +3131,15 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
         # Delete previous update data and move current data to 0_PREVIOUS
         await self.cd(ctx, self._server_dir)
         if min_phase <= 3:
-            await self.display(ctx, "Deleting previous update data...")
-            await self.run(ctx, "rm -rf 0_PREVIOUS")
+            await self.delete_leftovers_in_background(ctx, self._server_dir)
+            await self.delete_in_background(ctx, f"{self._server_dir}/0_PREVIOUS")
             await self.run(ctx, "mkdir 0_PREVIOUS")
 
         # Move everything to 0_PREVIOUS except proxies and build
         if min_phase <= 4:
             await self.display(ctx, "Moving everything except proxies and build to 0_PREVIOUS...")
             for f in files:
-                if f not in ["0_PREVIOUS", "build",] and not f.startswith("bungee") and not f.startswith("velocity"):
+                if f not in ["0_PREVIOUS", "build",] and not f.startswith("bungee") and not f.startswith("velocity") and not f.startswith("0_DELETING_"):
                     await self.run(ctx, f"mv {f} 0_PREVIOUS/")
 
         if min_phase <= 5:
@@ -3152,13 +3219,17 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
             await self.display(ctx, "Running actual weekly update (this will take a while!)...")
             await self.run(ctx, os.path.join(_top_level, f"utility_code/weekly_update.py --last_week_dir {self._server_dir}/0_PREVIOUS/ --output_dir {self._server_dir}/ --build_template_dir /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ -j {config.CPU_COUNT} " + " ".join(self._shards)))
 
+        # weekly_update.py was the last use of 0_PREVIOUS
         if min_phase <= 19:
+            await self.delete_in_background(ctx, f"{self._server_dir}/0_PREVIOUS")
+
+        if min_phase <= 20:
             await self.display(ctx, "Pruning scores from expired instances...")
             for shard in self._shards:
                 if shard not in ["build",] and not shard.startswith("bungee") and not shard.startswith("velocity"):
                     await self.run(ctx, os.path.join(_top_level, f"utility_code/prune_scores.py -j {config.CPU_COUNT} {self._shards[shard]}"))
 
-        if min_phase <= 20:
+        if min_phase <= 21:
             for shard in self._shards:
                 if shard not in ["build",] and not shard.startswith("bungee") and not shard.startswith("velocity"):
                     await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/valley/banned-ips.json {self._shards[shard]}/")
@@ -3183,36 +3254,47 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
                 #   await self.run(ctx, ["perl", "-p", "-i", "-e", "s|enabled: *false|enabled: true|g", f"{self._shards[shard]}/plugins/BungeeDisplay/config.yml"])
 
         await self.cd(ctx, self._server_dir)
-        if min_phase <= 21:
+        if min_phase <= 22:
             await self.display(ctx, "Generating per-shard config...")
             await self.run(ctx, os.path.join(_top_level, "utility_code/gen_server_config.py --play " + " ".join(self._shards.keys())))
 
-        if min_phase <= 22:
-            await self.display(ctx, "Checking for broken symbolic links...")
-            await self.run(ctx, f"find {self._server_dir} -xtype l", displayOutput=True)
-
         if min_phase <= 23:
-            await self.display(ctx, "Deleting 0_PREVIOUS...")
-            await self.run(ctx, f"rm -rf {self._server_dir}/0_PREVIOUS")
+            await self.display(ctx, "Checking for broken symbolic links...")
+            await self.run(ctx, ["find", self._server_dir, "-path", f"{self._server_dir.rstrip('/')}/0_DELETING_*", "-prune", "-o", "-xtype", "l", "-print"], displayOutput=True)
+
+        # Also used by the backup phase below to find the snapshot to back up from
+        snap = f"weekly_update_{datetime.now().strftime('%Y_%m_%d')}_post"
 
         if min_phase <= 24:
             if self._zfs_snapshot_manager is None:
                 await self.display(ctx, "**WARNING! Skipping snapshot! No ZFS snapshot manager configured!**")
             else:
                 dataset = f"pool/nfs/play/{self._name}"
-                snap = f"weekly_update_{datetime.now().strftime('%Y_%m_%d')}_post"
                 self._zfs_snapshot_manager.create(dataset, snap)
                 await self.display(ctx, f"Snapshot created: {dataset}@{snap}")
 
-        if min_phase <= 25:
-            # XXX NOTE
-            # This logic is run the same on play/stage/volt/etc
-            # This means that test weekly updates on stage/volt will overwrite real play server backups in 1_ARCHIVE if run on the same day
-            # Because of this, 1_ARCHIVE is deliberately not mounted into stage/volt so as not to damage play server backups, while still actually testing that they run correctly
-            await self.display(ctx, "Backing up post-update artifacts...")
-            await self.cd(ctx, f"{self._server_dir}/..")
+        # Made from the post-update snapshot, so only where there is one: play. Stage and volt have no snapshot manager,
+        # and 1_ARCHIVE isn't mounted there, so that they can't overwrite play's backups
+        if min_phase <= 25 and self._zfs_snapshot_manager is not None:
+            if self._post_update_backup_task is not None and not self._post_update_backup_task.done():
+                raise Exception("The previous post-update backup is still running; wait for it to finish, then resume at this phase")
+
             folder_name = self._server_dir.strip("/").split("/")[-1]
-            await self.run(ctx, ["tar", f"--exclude={folder_name}/0_PREVIOUS", "-I", "pigz --best", "-cf", f"/home/epic/1_ARCHIVE/{folder_name}_post_reset_{datestr()}.tgz", folder_name])
+            backup_path = f"/home/epic/1_ARCHIVE/{folder_name}_post_reset_{datestr()}.tgz"
+            snapshot_dir = f"{self._server_dir}/.zfs/snapshot/{snap}"
+
+            # The snapshot manager may take a few seconds to create the snapshot after being asked
+            for _ in range(30):
+                if os.path.isdir(snapshot_dir):
+                    break
+                await asyncio.sleep(1)
+            else:
+                raise Exception(f"The post-update snapshot {snapshot_dir} didn't appear within 30 seconds")
+
+            # Nothing can change underneath a snapshot, so this backup doesn't need to hold up starting
+            # the shards back up - run it in the background and report when it finishes
+            await self.display(ctx, f"Backing up post-update artifacts from snapshot `{snap}` in the background...")
+            self._post_update_backup_task = asyncio.create_task(self.backup_snapshot_task(ctx, snapshot_dir, folder_name, backup_path))
 
         if min_phase <= 26 and config.COMMON_WEEKLY_UPDATE_TASKS:
             # Exports the items in the loot tables for the wiki/compendium and the refined creative inventory mod
@@ -3273,11 +3355,8 @@ Archives the previous stage server contents under 0_PREVIOUS '''
             await task
 
         # Delete and re-create the 0_PREVIOUS directory
-        await self.display(ctx, "Removing previous 0_PREVIOUS directories")
-        for shard in self._shards:
-            await self.run(ctx, f"rm -rf {self._server_dir}/0_PREVIOUS")
-        for shard in self._shards:
-            await self.run(ctx, f"mkdir -p {self._server_dir}/0_PREVIOUS")
+        await self.delete_in_background(ctx, f"{self._server_dir}/0_PREVIOUS")
+        await self.run(ctx, f"mkdir -p {self._server_dir}/0_PREVIOUS")
 
         # Move the server_config directory to previous
         await self.run(ctx, f"mv {self._server_dir}/server_config {self._server_dir}/0_PREVIOUS/", ret=None, suppressStdErr=True)
