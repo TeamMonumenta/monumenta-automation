@@ -2455,8 +2455,9 @@ Must be run before starting the update on the play server
                         await self.run(ctx, f"cp -a /home/epic/project_epic/{shard}/{world} /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/")
 
                 if not debug:
-                    await self.display(ctx, f"Restarting the {shard} shard...")
-                    await self.start(ctx, shard, owner=message)
+                    # Nothing after this needs the shard, so don't wait for it to come up
+                    await self.display(ctx, f"Starting the {shard} shard again, without waiting for it...")
+                    await self.start(ctx, shard, wait=False, owner=message)
 
             if not skip_replacements:
                 await self.replace_structures(ctx)
