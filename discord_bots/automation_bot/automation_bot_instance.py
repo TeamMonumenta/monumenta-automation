@@ -3104,6 +3104,17 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
             min_phase = int(commandArgs[len(cmd) + 1:].strip())
         await self.display(ctx, f"Starting from phase {min_phase} at <t:{int(time.time())}:F>")
 
+        # Stop and backup saves the player data that phase 6 uses, even where it takes no backups (stage, volt).
+        # It is in server_config until phase 4 moves server_config to 0_PREVIOUS
+        if min_phase <= 6 and config.COMMON_WEEKLY_UPDATE_TASKS:
+            redis_data_final = f"{self._server_dir}/server_config/redis_data_final"
+            if min_phase > 4:
+                redis_data_final = f"{self._server_dir}/0_PREVIOUS/server_config/redis_data_final"
+            if not os.path.isdir(redis_data_final):
+                await self.display(ctx, f"ERROR: `{redis_data_final}` doesn't exist. Run `{config.PREFIX}stop and backup` first.")
+                await self.display(ctx, message.author.mention)
+                return
+
         await self.run(ctx, "mkdir -p /home/epic/1_ARCHIVE")
         await self.run(ctx, "mkdir -p /home/epic/0_OLD_BACKUPS")
 
