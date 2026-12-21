@@ -1,0 +1,160 @@
+" Vim setup for the epic account on the admin containers, shared through ~/automation/dotfiles.
+" Linked from ~/.vimrc by dotfiles/install.sh; edit it here and commit.
+
+set nocompatible
+
+" Plugins are vim's own packages: dotfiles/install.sh clones the ones listed in dotfiles/vim-plugins.txt,
+" at the pinned commits, into ~/.local/share/vim/pack/monumenta/start, and vim loads them at startup.
+set packpath^=~/.local/share/vim
+
+filetype plugin indent on
+syntax enable
+
+function! TabsOn()
+	set list listchars=tab:\>\ ,trail:-
+endfunction
+function! TabsOff()
+	set nolist
+endfunction
+
+" Allow using mouse in VIM. From here:
+"   https://superuser.com/questions/549930/cant-resize-vim-splits-inside-tmux
+" <C-M> is the same key as Enter in a terminal, so Enter in normal mode toggles the mouse.
+function! MouseOn()
+	nunmap <C-M>
+	nmap <C-M> :call MouseOff()<CR>
+	set mouse+=a
+	set ttymouse=xterm2
+endfunction
+function! MouseOff()
+	nunmap <C-M>
+	nmap <C-M> :call MouseOn()<CR>
+	set mouse-=a
+	set ttymouse=
+endfunction
+nmap <C-M> :call MouseOn()<CR>
+
+" Remove whitespace from end of lines when saving
+autocmd BufWritePre * :%s/\s\+$//e
+
+" Show commands triggered by macros/leader shortcuts
+set showcmd
+
+" Don't wrap long lines
+set nowrap
+
+" Use UTF-8 encoding
+set encoding=utf-8
+
+" Use tabs, display them with a width of four characters
+set tabstop=4
+set shiftwidth=4
+
+" Text files don't use tabs
+autocmd FileType text setlocal expandtab
+
+" Allow backspacing over everything in insert mode
+set bs=indent,eol,start
+
+" Always set autoindenting on
+set autoindent
+
+" Keep lots of command line history
+set history=10000
+
+" Show the cursor position all the time
+set ruler
+
+" Show a line at the current cursor position
+set cursorline
+
+" Make search more visible
+set incsearch
+set showmatch
+set hlsearch
+
+" Case insensitive unless something is uppercase
+set ignorecase
+set smartcase
+
+" ZSH style autocompletion via tab
+set wildmenu
+set wildmode=full
+
+" Vertical split windows open on the right instead of the left
+set splitright
+
+" If input is from stdin, assume it hasn't been modified (and thus will not require saving or ! to escape)
+autocmd StdinReadPost * set nomodified
+
+let mapleader = ","
+
+" Fix weird NERDTree characters
+let g:NERDTreeDirArrows=0
+
+" Open nerdtree with ,ne
+nmap <leader>ne :NERDTree<cr>
+
+" Open Ctrl-P with ,p
+let g:ctrlp_map = '<leader>p'
+let g:ctrlp_cmd = 'CtrlP'
+
+" Ctrl-P ignore list
+let g:ctrlp_custom_ignore = { 'dir': '\v[\/]\.(git|hg|svn)$', 'file': '\v\.(class)$' }
+
+" Edit this vimrc file with ,vi
+nmap <leader>vi :tabedit $MYVIMRC<CR>
+
+" GitGutter sign column minimalist customization
+let g:gitgutter_sign_added = '+'
+let g:gitgutter_sign_modified = '>'
+let g:gitgutter_sign_removed = '-'
+let g:gitgutter_sign_removed_first_line = '^'
+let g:gitgutter_sign_modified_removed = '<'
+highlight GitGutterAdd    guifg=#009900 ctermfg=2
+highlight GitGutterChange guifg=#bbbb00 ctermfg=3
+highlight GitGutterDelete guifg=#ff2222 ctermfg=1
+highlight! link SignColumn LineNr
+" Update stuff(?) a lot more often for improved responsiveness
+" This improves the sign column responsiveness, not sure what else it changes
+set updatetime=250
+
+" Hunk-add and hunk-revert for chunk staging
+nmap <Leader>ga <Plug>(GitGutterStageHunk)
+nmap <Leader>gu <Plug>(GitGutterUndoHunk)
+" Jump between hunks
+nmap <Leader>gn <Plug>(GitGutterNextHunk)
+nmap <Leader>gp <Plug>(GitGutterPrevHunk)
+
+" Quickfix mappings:
+nmap <leader>co :copen<CR>
+nmap <leader>cq :cclose<CR>
+nmap <leader>cn :cn<CR>
+nmap <leader>cp :cp<CR>
+
+" Next buffer shortcut
+nmap <leader>nn :bnext<CR>
+
+" Disable highlighting:
+nmap <leader>hl :nohls<CR>
+
+" Control + S saves current file
+nmap <c-s> :w<CR>
+imap <c-s> <Esc>:w<CR>a
+
+" Disable Q starting Ex mode
+nnoremap Q <nop>
+
+" Allow saving of files as sudo when I forgot to start vim using sudo.
+cmap w!! w !sudo tee > /dev/null %
+
+" Syntax colours
+hi Function ctermfg=white
+hi Type ctermfg=lightgreen
+hi Number ctermfg=red
+hi Macro ctermfg=blue
+hi PreProc ctermfg=brown
+hi Comment ctermfg=cyan
+hi TODO ctermfg=black ctermbg=red
+
+let g:ale_linters={ 'python': ['pylint'], }
