@@ -71,9 +71,9 @@ spec:
         - containerPort: 9225
         env:
         - name: "JAVA_MEM"
-          value: "512M"
+          value: "256M"
         - name: "JAVA_CODE_CACHE"
-          value: "128M"
+          value: "64M"
         - name: "JAVA_META_MEM"
           value: "128M"
         - name: "JAVA_JAR"
@@ -115,13 +115,13 @@ spec:
           mountPath: /home/epic/volt/m19
         resources:
           # Hugepages: JAVA_MEM + JAVA_MEM/64 + JAVA_MEM/256 + JAVA_CODE_CACHE + 64
-          #   = 512 + 8 + 2 + 128 + 64 = 714Mi
+          #   = 256 + 4 + 1 + 64 + 64 = 389Mi, about half of velocity-18's; few players on m19
           # Memory: same as velocity-18, not yet measured on m19
           limits:
             cpu: "4"
             memory: 1536Mi
-            hugepages-2Mi: 714Mi
+            hugepages-2Mi: 389Mi
           requests:
             cpu: 250m
             memory: 512Mi
-            hugepages-2Mi: 714Mi
+            hugepages-2Mi: 389Mi
