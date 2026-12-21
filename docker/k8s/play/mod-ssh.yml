@@ -45,6 +45,10 @@ spec:
           hostPath:
             type: Directory
             path: /nfs/play/m18/server_config/data/plugins/all/MonumentaNetworkChat/help
+        - name: chat-help-m19
+          hostPath:
+            type: Directory
+            path: /nfs/play/m19/server_config/data/plugins/all/MonumentaNetworkChat/help
         - name: compass-files-m17
           hostPath:
             type: Directory
@@ -89,6 +93,8 @@ spec:
           mountPath: /home/epic/m17/MonumentaNetworkChat/help
         - name: chat-help-m18
           mountPath: /home/epic/m18/MonumentaNetworkChat/help
+        - name: chat-help-m19
+          mountPath: /home/epic/m19/MonumentaNetworkChat/help
         - name: compass-files-m17
           readOnly: true
           mountPath: /home/epic/m17/scriptedquests/compass
