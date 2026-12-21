@@ -49,6 +49,7 @@ server_dir: /home/epic/play/m19
 common_weekly_update_tasks: False
 
 shards:
+    ring-10: /home/epic/play/m19/ring-10/
     velocity-19: /home/epic/play/m19/velocity-19/
 
 heartbeat_free_shards:
