@@ -1,7 +1,7 @@
 use monumenta::contentdata::ContentData;
 use monumenta::dungeon_command_mapping::INSTANCES;
 use monumenta::player::Player;
-use monumenta::shard::{get_base_name, iter_player_shards};
+use monumenta::shard::{get_all_player_shards, get_base_name};
 
 use redis::Commands;
 use std::{
@@ -161,27 +161,29 @@ fn histogram(client: &redis::Client, con: &mut redis::Connection, domain: &str, 
     Ok(())
 }
 
-/// Lists players whose content is on a different shard than the one they were last on, which routing by content would move
+/// Lists players whose content is on a different shard than the one they were last on. After a weekly update that includes
+/// everyone whose dungeon instance expired: their content is the overworld, but they are still on the dungeon shard.
 fn check_locations(client: &redis::Client, con: &mut redis::Connection, domain: &str, args: &mut [String]) -> anyhow::Result<()> {
     if !args.is_empty() {
         usage();
         return Ok(());
     }
 
-    let shards: HashMap<String, String> = iter_player_shards(con, &domain)?.collect();
+    let shards: HashMap<Uuid, String> = get_all_player_shards(con, &domain)?;
     let mut checked: usize = 0;
     let mut no_location: usize = 0;
+    let mut no_content: usize = 0;
     let mut failed: usize = 0;
     // (shard, content) -> players
     let mut mismatches: BTreeMap<(String, String), Vec<Uuid>> = BTreeMap::new();
     for uuid in Player::scan_redis_uuids(&domain, client)? {
         let mut player = Player::new(uuid?);
-        let Some(shard) = shards.get(&player.uuid.hyphenated().to_string()) else {
+        let Some(shard) = shards.get(&player.uuid) else {
             no_location += 1;
             continue;
         };
         let base_shard: String = get_base_name(shard).unwrap_or(shard.clone());
-        // The build shard doesn't sort players by content, so any content is fine there
+        // Players may be on the build shard with any content
         if base_shard == "build" {
             continue;
         }
@@ -190,12 +192,15 @@ fn check_locations(client: &redis::Client, con: &mut redis::Connection, domain: 
             failed += 1;
             continue;
         }
-        checked += 1;
         let content: String = player.contentdata.as_ref().map(|content_data| content_data.get_id()).unwrap_or_default();
+        if content.is_empty() {
+            no_content += 1;
+            continue;
+        }
+        checked += 1;
         if INSTANCES.iter().any(|mapping| mapping.content_id == content && mapping.shard_name == base_shard) {
             continue;
         }
-        let content: String = if content.is_empty() {"not_set".to_string()} else {content};
         mismatches.entry((base_shard, content)).or_default().push(player.uuid);
     }
 
@@ -208,6 +213,9 @@ fn check_locations(client: &redis::Client, con: &mut redis::Connection, domain: 
     println!("{} of {} players are on a different shard than their content", total, checked);
     if no_location > 0 {
         println!("{} players have no location and were not checked", no_location);
+    }
+    if no_content > 0 {
+        println!("{} players have no content set and were not checked", no_content);
     }
     if failed > 0 {
         eprintln!("{} players failed and were not checked", failed);
