@@ -1,11 +1,11 @@
 use monumenta::contentdata::ContentData;
 use monumenta::dungeon_command_mapping::INSTANCES;
 use monumenta::player::Player;
-use monumenta::shard::{get_base_name, get_shard};
+use monumenta::shard::{get_base_name, iter_player_shards};
 
 use redis::Commands;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     env,
 };
 use uuid::Uuid;
@@ -161,37 +161,38 @@ fn histogram(client: &redis::Client, con: &mut redis::Connection, domain: &str, 
     Ok(())
 }
 
-/// Lists players whose content doesn't belong on the shard they were last on, which routing by content would move
+/// Lists players whose content is on a different shard than the one they were last on, which routing by content would move
 fn check_locations(client: &redis::Client, con: &mut redis::Connection, domain: &str, args: &mut [String]) -> anyhow::Result<()> {
     if !args.is_empty() {
         usage();
         return Ok(());
     }
 
+    let shards: HashMap<String, String> = iter_player_shards(con, &domain)?.collect();
     let mut checked: usize = 0;
     let mut no_location: usize = 0;
-    // Expired instances send players to their fallback content without moving them, so that is expected
-    let mut on_fallback: usize = 0;
+    let mut failed: usize = 0;
     // (shard, content) -> players
     let mut mismatches: BTreeMap<(String, String), Vec<Uuid>> = BTreeMap::new();
     for uuid in Player::scan_redis_uuids(&domain, client)? {
         let mut player = Player::new(uuid?);
-        player.load_redis_contentdata(&domain, con)?;
-        let content: String = player.contentdata.as_ref().map(|content_data| content_data.get_id()).unwrap_or_default();
-        let shard: String = match get_shard(con, &domain, &player.uuid) {
-            Ok(shard) => shard,
-            Err(_) => {
-                no_location += 1;
-                continue;
-            }
+        let Some(shard) = shards.get(&player.uuid.hyphenated().to_string()) else {
+            no_location += 1;
+            continue;
         };
-        checked += 1;
-        let base_shard: String = get_base_name(&shard).unwrap_or(shard.clone());
-        if INSTANCES.iter().any(|mapping| mapping.content_id == content && mapping.shard_name == base_shard) {
+        let base_shard: String = get_base_name(shard).unwrap_or(shard.clone());
+        // The build shard doesn't sort players by content, so any content is fine there
+        if base_shard == "build" {
             continue;
         }
-        if INSTANCES.iter().any(|mapping| mapping.shard_name == base_shard && mapping.fallback_content == content) {
-            on_fallback += 1;
+        if let Err(err) = player.load_redis_contentdata(&domain, con) {
+            eprintln!("Failed to load content for {}: {}", player.uuid, err);
+            failed += 1;
+            continue;
+        }
+        checked += 1;
+        let content: String = player.contentdata.as_ref().map(|content_data| content_data.get_id()).unwrap_or_default();
+        if INSTANCES.iter().any(|mapping| mapping.content_id == content && mapping.shard_name == base_shard) {
             continue;
         }
         let content: String = if content.is_empty() {"not_set".to_string()} else {content};
@@ -204,10 +205,12 @@ fn check_locations(client: &redis::Client, con: &mut redis::Connection, domain: 
         println!("{:>6}  on {} with content {}: {}{}", players.len(), shard, content, examples.join(" "),
             if players.len() > examples.len() {" ..."} else {""});
     }
-    println!("{} of {} players are on a shard their content doesn't map to", total, checked);
-    println!("({} more have the fallback content of the shard they are on, as after an instance expires)", on_fallback);
+    println!("{} of {} players are on a different shard than their content", total, checked);
     if no_location > 0 {
         println!("{} players have no location and were not checked", no_location);
+    }
+    if failed > 0 {
+        eprintln!("{} players failed and were not checked", failed);
     }
     Ok(())
 }
