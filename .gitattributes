@@ -1,0 +1,5 @@
+# Check out files detected as text with LF on every platform
+* text=auto eol=lf
+
+# Windows batch files need CRLF
+*.bat text eol=crlf
