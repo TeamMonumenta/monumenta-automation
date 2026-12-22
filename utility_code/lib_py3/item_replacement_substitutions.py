@@ -4,7 +4,6 @@ import sys
 
 from lib_py3.common import get_item_name_from_nbt
 from lib_py3.common import parse_name_possibly_json
-from lib_py3.common import mark_dirty
 from lib_py3.common import update_plain_tag
 
 sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "../../quarry"))
@@ -26,7 +25,10 @@ class SubstitutionRule():
         Read the item details.
         Edit item name and ID here, and it will change
         which item NBT is used for replacements.
+
+        Returns True if the rule changed the item itself, not only item_meta.
         """
+        return False
 
     @classmethod
     def recursive_public_subclasses(cls):
@@ -55,16 +57,37 @@ substitution_rules = []
 # Substitution rules begin
 
 
-class ResetDirty(SubstitutionRule):
-    """Rule to reset the dirty flag"""
-    name = "Reset Dirty tag"
+class UpdateDirty(SubstitutionRule):
+    """Rule to mark items modified by players dirty, so the plugin code updates their lore text, and to remove the
+    Dirty tag from items players haven't modified
+
+    Note: This is only useful for items that aren't in the loot tables.
+    """
+    name = "Mark player-modified items dirty and remove the Dirty tag from items players haven't modified"
 
     def process(self, item_meta, item):
-        if not item.nbt.has_path('tag.Monumenta.Dirty'):
-            return
-        item.tag.at_path('Monumenta').value.pop('Dirty')
-        if len(item.nbt.at_path('tag.Monumenta').value) == 0:
+        if not item.nbt.has_path('tag.Monumenta'):
+            return False
+        monumenta = item.tag.at_path('Monumenta').value
+
+        if 'PlayerModified' in monumenta:
+            # The game doesn't care where Dirty is in the compound, but compounds are written out in key order, so
+            # where it goes decides the bytes saved. It goes last, where the old code (remove it from every item,
+            # then add it back to player-modified ones) always put it, so the output stays byte-identical to the
+            # old code's and the tests can compare saved bytes to tell whether an item changed
+            dirty = monumenta.get('Dirty', None)
+            if list(monumenta)[-1] == 'Dirty' and type(dirty) is nbt.TagByte and dirty.value == 1:
+                return False
+            monumenta.pop('Dirty', None)
+            monumenta['Dirty'] = nbt.TagByte(1)
+            return True
+
+        if 'Dirty' not in monumenta:
+            return False
+        monumenta.pop('Dirty')
+        if len(monumenta) == 0:
             item.tag.value.pop('Monumenta')
+        return True
 
 
 class NameUnnamedItems(SubstitutionRule):
@@ -141,7 +164,7 @@ class NameUnnamedItems(SubstitutionRule):
 
         item_map = NameUnnamedItems.NAME_TABLE.get(item_meta['id'], None)
         if item_map is None:
-            return
+            return False
         item_tag = item.nbt.value.get('tag', None)
         if item_tag is None:
             new_name = item_map.get(None, None)
@@ -155,7 +178,8 @@ class NameUnnamedItems(SubstitutionRule):
                         ])
                     })
                 })
-            return
+                return True
+            return False
         for tag_to_match, new_name in item_map.items():
             if item_tag == tag_to_match:
                 item_meta['name'] = new_name
@@ -168,7 +192,8 @@ class NameUnnamedItems(SubstitutionRule):
                 if not item_tag.has_path('display.Lore'):
                     item_tag.at_path('display').value['Lore'] = nbt.TagList([])
                 item_tag.at_path('display.Lore').value.append(nbt.TagString('"Dummy lore text for item replacements"'))
-                return
+                return True
+        return False
 
 
 class FixBookTitles(SubstitutionRule):
@@ -177,9 +202,10 @@ class FixBookTitles(SubstitutionRule):
 
     def process(self, item_meta, item):
         if item.nbt.has_path('tag.display.Name') or not item.nbt.has_path('tag.title'):
-            return
+            return False
         title = item.tag.at_path('title').value
         item_meta['name'] = unformat_text(parse_name_possibly_json(title))
+        return False
 
 
 class FixBrokenSectionSymbols(SubstitutionRule):
@@ -193,17 +219,24 @@ class FixBrokenSectionSymbols(SubstitutionRule):
     def process(self, item_meta, item):
         # Name
         if not item.nbt.has_path('tag.display.Name'):
-            return
+            return False
+        changed = False
         name = item.tag.at_path('display.Name').value
         new_name = self._fix(name)
-        item.tag.at_path('display.Name').value = new_name
+        if new_name != name:
+            item.tag.at_path('display.Name').value = new_name
+            changed = True
         item_meta['name'] = unformat_text(parse_name_possibly_json(new_name))
 
         # Lore lines
         for lore_line in item.tag.iter_multipath('display.Lore[]'):
             lore = lore_line.value
             new_lore = self._fix(lore)
-            lore_line.value = new_lore
+            if new_lore != lore:
+                lore_line.value = new_lore
+                changed = True
+
+        return changed
 
 
 class FixDoubleJsonNames(SubstitutionRule):
@@ -212,13 +245,15 @@ class FixDoubleJsonNames(SubstitutionRule):
 
     def process(self, item_meta, item):
         if not item.nbt.has_path('tag.display.Name'):
-            return
+            return False
         name = item.tag.at_path('display.Name').value
         name_json = parse_name_possibly_json(name)
         name_json_json = parse_name_possibly_json(name_json)
         if name_json != name_json_json:
             item.tag.at_path('display.Name').value = name_json
             item_meta['name'] = unformat_text(name_json_json)
+            return name_json != name
+        return False
 
 
 class FixEscapedNames(SubstitutionRule):
@@ -227,13 +262,14 @@ class FixEscapedNames(SubstitutionRule):
 
     def process(self, item_meta, item):
         if not item.nbt.has_path('tag.display.Name'):
-            return
-        name = item.tag.at_path('display.Name').value
-        name = name.replace(r"\\u0027", "'")
+            return False
+        old_name = item.tag.at_path('display.Name').value
+        name = old_name.replace(r"\\u0027", "'")
         name = name.replace(r"\\u00a7", "§")
         name_json = parse_name_possibly_json(name)
         item.tag.at_path('display.Name').value = name
         item_meta['name'] = unformat_text(name_json)
+        return name != old_name
 
 
 class FixPlainTag(SubstitutionRule):
@@ -243,17 +279,8 @@ class FixPlainTag(SubstitutionRule):
     def process(self, item_meta, item):
         """Note: This is only useful for items that aren't in the loot tables."""
         if item.nbt.has_path("tag"):
-            update_plain_tag(item.nbt.at_path("tag"))
-
-
-class MarkPlayerModifiedDirty(SubstitutionRule):
-    """Rule to mark items modified by players so the plugin code updates their lore text"""
-    name = "Apply the dirty tag to items not in the loot tables"
-
-    def process(self, item_meta, item):
-        """Note: This is only useful for items that aren't in the loot tables."""
-        if item.nbt.has_path('tag.Monumenta.PlayerModified'):
-            mark_dirty(item)
+            return update_plain_tag(item.nbt.at_path("tag"))
+        return False
 
 
 class FixIdlessChests(SubstitutionRule):
@@ -262,16 +289,17 @@ class FixIdlessChests(SubstitutionRule):
 
     def process(self, item_meta, item):
         if not item.id in ("minecraft:chest", "chest"):
-            return
+            return False
         if not item.nbt.has_path("tag.BlockEntityTag"):
-            return
+            return False
 
         block_entity_tag = item.nbt.at_path("tag.BlockEntityTag")
 
         if block_entity_tag.has_path("id"):
-            return
+            return False
 
         block_entity_tag.value["id"] = nbt.TagString("minecraft:chest")
+        return True
 
 
 class SubtituteItems(SubstitutionRule):
@@ -466,6 +494,8 @@ class SubtituteItems(SubstitutionRule):
                         item_meta['id'] = new_id
                         item_meta['name'] = new_name
 
+        return False
+
 
 class FixMasterworkLevels(SubstitutionRule):
     """Rule to correct invalid masterwork levels"""
@@ -509,6 +539,8 @@ class FixMasterworkLevels(SubstitutionRule):
                         for replacement_masterwork, new_masterwork in masterwork_replacements.items():
                             if replacement_masterwork == old_masterwork:
                                 item_meta['masterwork_level'] = new_masterwork
+
+        return False
 
 
 ################################################################################

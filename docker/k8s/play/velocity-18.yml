@@ -13,9 +13,6 @@ spec:
   selector:
     app: velocity-18
   ports:
-  - name: plan
-    port: 8804
-    targetPort: 8804
   - name: metrics
     port: 9225
     targetPort: 9225

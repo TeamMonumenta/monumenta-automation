@@ -117,6 +117,8 @@ spec:
         volumeMounts:
         - name: nfs-data
           mountPath: /home/epic/project_epic
+          # So that ZFS snapshots, which the host mounts under .zfs/snapshot when they're first read, show up in here too
+          mountPropagation: HostToContainer
         - name: nfs-old-backups
           mountPath: /home/epic/0_OLD_BACKUPS
         - name: nfs-archive
@@ -131,4 +133,4 @@ spec:
           mountPath: /home/epic/.monumenta_bot
         resources:
           limits:
-            cpu: "4"
+            cpu: "12"

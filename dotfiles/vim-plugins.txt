@@ -1,0 +1,12 @@
+# Vim plugins for dotfiles/install.sh: GitHub repository and the commit to check out.
+# To update one, change its commit here and run install.sh again.
+preservim/nerdtree                 690d061b5915
+dense-analysis/ale                 19c7c28dc8ba
+tpope/vim-fugitive                 3b753cf8c6a4
+airblade/vim-gitgutter             90b75207bd9b
+MarcWeber/vim-addon-local-vimrc    5430ada07e19
+tpope/vim-commentary               64a654ef4a20
+kana/vim-textobj-user              41a675ddbeef
+kana/vim-textobj-entire            64a856c9dff3
+ctrlpvim/ctrlp.vim                 0065942ef13c
+ConradIrwin/vim-bracketed-paste    ffa3bc10ab51

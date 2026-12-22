@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Runs this repository's tests and says plainly whether they all passed (exit status 0) or which failed.
+#
+#   ./run-tests            everything: the Python tools (tests/), quarry (quarry/tests/), and the Rust tools, which
+#                          must build and pass cargo test (they have no tests of their own yet)
+#   ./run-tests -k region  extra arguments go to pytest for the Python tools; quarry and Rust still run
+#
+# Needs pypy3 with pytest (pypy3 -m pip install --user pytest) and cargo. The task bot has its own tests:
+# make test in discord_bots/task_bot.
+set -uo pipefail
+cd "$(dirname "$0")" || exit 2
+
+failed=()
+
+if [ ! -d quarry/quarry ] || [ ! -d quarry/brigadier.py/brigadier ]; then
+  echo "quarry is not checked out: git submodule update --init --recursive" >&2
+  exit 2
+fi
+if ! pypy3 -m pytest --version >/dev/null 2>&1; then
+  echo "pytest is not installed for pypy3: pypy3 -m pip install --user pytest" >&2
+  exit 2
+fi
+
+echo "== Python tools"
+pypy3 -m pytest -q tests "$@" || failed+=("Python tools")
+
+echo "== quarry"
+(cd quarry && pypy3 -m pytest -q tests) || failed+=("quarry")
+
+echo "== Rust tools"
+if command -v cargo >/dev/null 2>&1; then
+  # Its own target directory, so the warnings flag doesn't force a rebuild of the tools' usual builds
+  (cd rust && RUSTFLAGS="-A warnings" CARGO_TARGET_DIR=target/run-tests cargo test --quiet 2>&1) \
+    | { grep -v -E '^running 0 tests$|^test result: ok\. 0 passed|^$' || true; }
+  [ "${PIPESTATUS[0]}" = 0 ] || failed+=("Rust tools")
+else
+  echo "cargo is not installed (https://rustup.rs)"
+  failed+=("Rust tools (no cargo)")
+fi
+
+echo
+if [ ${#failed[@]} -eq 0 ]; then
+  echo "All tests passed"
+else
+  echo "FAILED: ${failed[*]}"
+  exit 1
+fi

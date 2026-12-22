@@ -64,6 +64,7 @@ COPY quarry $USERHOME/MCEdit-And-Automation/quarry
 COPY rust/bin $USERHOME/MCEdit-And-Automation/rust/bin
 COPY discord_bots $USERHOME/MCEdit-And-Automation/discord_bots
 COPY utility_code $USERHOME/MCEdit-And-Automation/utility_code
+COPY tests $USERHOME/MCEdit-And-Automation/tests
 
 WORKDIR $USERHOME/MCEdit-And-Automation
 

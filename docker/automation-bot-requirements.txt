@@ -13,6 +13,8 @@ pika==1.4.4
 PyYAML==6.0.4
 redis==8.2.0
 requests==2.34.2
+# Runs tests/, which prepare update bundle does
+pytest==9.2.0
 
 # Used by quarry. 4.1 and later break its chunk and NBT code.
 bitstring==4.0.2

@@ -8,7 +8,7 @@ import platform
 import sys
 
 MODULES = ["aiohttp", "bitstring", "discord", "feedparser", "git", "kubernetes", "mutf8",
-           "numpy", "pika", "redis", "requests", "yaml",
+           "numpy", "pika", "pytest", "redis", "requests", "yaml",
            # Standard library modules that need system libraries, which pypy's build doesn't bring along
            "bz2", "ctypes", "curses", "lzma", "pyexpat", "readline", "sqlite3", "ssl",
            # Our own code, which also needs quarry and its brigadier.py submodule. These are what

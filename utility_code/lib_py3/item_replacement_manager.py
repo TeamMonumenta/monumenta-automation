@@ -26,10 +26,12 @@ class ItemReplacementManager():
         # Item pre/post-processing
         self.global_rules = global_rules
 
-    # Returns True if the item was updated, False otherwise
     def replace_item(self, item, log_dict=None, debug_path=""):
         """
         Replace an item per provided rules and master copy
+
+        Returns True if the item changed in any way, False otherwise. Substitution rules also fix items that
+        have no master copy, so a change doesn't always mean a replacement.
         """
         # Abort replacement if the item has no ID (empty/invalid item)
         if not item.id:
@@ -51,12 +53,14 @@ class ItemReplacementManager():
 
         # Substitute name/id values in case an item changed ID.
         orig_id = item_meta['id']
+        substituted = False
         for rule in self.substitution_rules:
-            rule.process(item_meta, item)
+            if rule.process(item_meta, item):
+                substituted = True
 
         # Abort replacement if the item has no name (no valid replacement)
         if not item_meta['name']:
-            return False
+            return substituted
 
         # Get the correct replacement info; abort if none exists
         item_id = item_meta['id']
@@ -72,11 +76,12 @@ class ItemReplacementManager():
         if not new_item_tag:
             if item_meta["masterwork_level"] is not None:
                 print(f"Failed to find masterwork item '{item_name}' in loot tables")
-            return False
+            return substituted
 
         # If the id changed, update the base item
         if orig_id != item_meta['id']:
             item.id = item_meta['id']
+            substituted = True
 
         # Remember the original tag (without damage)
         if not item.has_tag():
@@ -88,7 +93,7 @@ class ItemReplacementManager():
         for rule in self.global_rules:
             try:
                 if rule.preprocess(new_item_tag['nbt'], item):
-                    return False
+                    return substituted
             except Exception:
                 eprint("Error preprocessing " + repr(rule.name) + ":")
                 eprint("Item being preprocessed: " + item.nbt.to_mojangson(highlight=True))
@@ -112,8 +117,8 @@ class ItemReplacementManager():
 
         # Check if the tag exactly equals the original tag, including ordering
         if orig_tag_copy.equals_exact(item.tag):
-            # Item is exactly the same, no logging or changes needed
-            return False
+            # Tag is exactly the same as after substitutions, no logging needed
+            return substituted
 
         if orig_tag_copy == item.tag:
             # The items are functionally the same but the ordering has changed
