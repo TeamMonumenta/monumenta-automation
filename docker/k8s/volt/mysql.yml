@@ -63,6 +63,7 @@ spec:
                 operator: In
                 values:
                 - monumenta-18
+      terminationGracePeriodSeconds: 120
       containers:
       - image: mariadb:11
         name: mysql
