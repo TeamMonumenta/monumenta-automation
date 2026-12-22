@@ -6,13 +6,9 @@ import glob
 import os
 import re
 import shutil
-import uuid
 import copy
 from pathlib import Path
-import yaml
 from lib_py3.common import eprint
-
-MONUMENTA_NAMESPACE = uuid.UUID('444c3990-e4e4-4c28-97c7-a8f6b1f09d30')
 
 def get_alt_version(alt_version, original_path_str, relative_to=Path('.')):
     """Returns alternate versions of a path, or the original if not found.
@@ -212,24 +208,6 @@ def gen_server_config(servername, force=False):
                 if not os.path.islink(filepath) and filename not in warned_jars:
                     eprint("Warning: Non-symlink plugin jar detected: " + filename)
 
-    ################################################################################
-    # Fix plan UUIDs
-    ################################################################################
-
-    plan_server_info_path = f"{servername}/plugins/Plan/ServerInfoFile.yml"
-    if os.path.isfile(plan_server_info_path):
-        with open(plan_server_info_path, 'r') as fp:
-            plan_server_info_contents = yaml.load(fp, Loader=yaml.FullLoader)
-
-        shard_uuid = uuid.uuid5(MONUMENTA_NAMESPACE, servername)
-        shard_numeric_id = hash(shard_uuid) & ((1 << 31) - 1)
-
-        plan_server_info_contents["Server"]["ID"] = shard_numeric_id
-        plan_server_info_contents["Server"]["UUID"] = str(shard_uuid)
-
-        with open(plan_server_info_path, 'w') as fp:
-            yaml.dump(plan_server_info_contents, fp, indent=4, allow_unicode=True, sort_keys=False)
-
     print("Success - " + servername)
 
 if __name__ == '__main__':
@@ -349,11 +327,6 @@ if __name__ == '__main__':
     proxy_vanish = [
         ('plugins/PremiumVanish.jar', '../../server_config/plugins/PremiumVanish.jar'),
         ('plugins/premiumvanish/velocity-config.yml', '../../../server_config/data/plugins/proxy/premiumvanish/velocity-config.yml'),
-    ]
-
-    proxy_plan = [
-        ('plugins/Plan.jar', '../../server_config/plugins/Plan.jar'), # TODO: how to use same config?
-        ('plugins/plan/config.yml', '../../../server_config/data/server_config_template/plugins/plan/config.yml'),
     ]
 
     server_config_min = purgatory_min + [
@@ -501,12 +474,6 @@ if __name__ == '__main__':
     metatools = [
         ('plugins/MetaEdits.jar', '../../server_config/plugins/MetaEdits.jar'),
         ('plugins/MetaBrushes.jar', '../../server_config/plugins/MetaBrushes.jar'),
-    ]
-
-    # Analytics plugin - only for the play server!
-    plan = [
-        ('plugins/Plan.jar', '../../server_config/plugins/Plan.jar'),
-        ('plugins/Plan', '../../server_config/data/plugins/{servername}/Plan'),
     ]
 
     gobrush = [
@@ -917,12 +884,7 @@ if __name__ == '__main__':
         for key, shard_config in config.items():
             if "purgatory" not in key:
                 if "velocity" in key:
-                    shard_config['linked'] += proxy_plan + proxy_vanish + proxy_litebans
-                    continue
-                if "build" in key:
-                    shard_config['linked'] += plan
-                else:
-                    shard_config['linked'] += plan
+                    shard_config['linked'] += proxy_vanish + proxy_litebans
 
 
     original_wd = Path('.').resolve()
