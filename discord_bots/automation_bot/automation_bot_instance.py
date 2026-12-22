@@ -1175,10 +1175,14 @@ class AutomationBotInstance(commands.Cog):
 
         return raffle_seed
 
-    async def send_tablist_event(self, event_id, time):
-        """Sends an event to display in the tab list"""
+    async def send_tablist_event(self, event_id, time, shard=None):
+        """Sends an event to display in the tab list
+
+shard is who the event belongs to, by default this bot (its RabbitMQ host name). The plugin shows it after the event's name
+for events it doesn't know, so it can carry text; it must not be the name of a real shard, as the plugin drops that
+shard's events when it goes offline."""
         event_data = {
-            "shard": config.RABBITMQ["host"],
+            "shard": shard if shard is not None else config.RABBITMQ["host"],
             "eventName": event_id,
             "timeLeft": time,
             "status": "STARTING" if time > 0 else "IN_PROGRESS",
@@ -1186,11 +1190,12 @@ class AutomationBotInstance(commands.Cog):
         await self._socket.send_packet_async("*", "monumenta.eventbroadcast.update", event_data)
 
     @contextlib.asynccontextmanager
-    async def maintenance_tablist_alert(self, stop_time, enabled=True):
-        """Shows scheduled maintenance in the tab list for as long as the `async with` block runs
+    async def tablist_event(self, event_id, stop_time, shard=None, enabled=True):
+        """Shows an event in the tab list for as long as the `async with` block runs
 
-It counts down to stop_time, then shows maintenance as in progress. The plugin drops an event from the
-tab list three minutes after its last update, so the event is sent again every 30 seconds."""
+It counts down to stop_time, then shows the event as in progress. The plugin drops an event from the
+tab list three minutes after its last update, so the event is sent again every 30 seconds. shard is as
+for send_tablist_event."""
         if not enabled:
             yield
             return
@@ -1199,18 +1204,21 @@ tab list three minutes after its last update, so the event is sent again every 3
             while True:
                 seconds_left = max(0, int((stop_time - datetime.now(timezone.utc)).total_seconds()))
                 try:
-                    await self.send_tablist_event("SCHEDULED_MAINTENANCE", seconds_left)
+                    await self.send_tablist_event(event_id, seconds_left, shard)
                 except Exception as e:
-                    # A missed update is fixed by the next one; don't let it end the alert
-                    logger.warning("Failed to send the maintenance tab list event: %s", e)
+                    # A missed update is fixed by the next one; don't let it end the event
+                    logger.warning("Failed to send the %s tab list event: %s", event_id, e)
                 await asyncio.sleep(30)
 
         sender = asyncio.create_task(keep_sending())
         try:
             yield
         finally:
+            # Waited for, so that a send it was in the middle of can't arrive after the event is cleared
             sender.cancel()
-            await self.send_tablist_event("SCHEDULED_MAINTENANCE", -1)
+            with contextlib.suppress(asyncio.CancelledError):
+                await sender
+            await self.send_tablist_event(event_id, -1, shard)
 
     async def delete_in_background(self, ctx: discord.ext.commands.Context, path):
         """Renames a directory to 0_DELETING_<name>_<random>, then deletes it in the background; does nothing if it doesn't exist
@@ -2428,16 +2436,6 @@ Must be run before starting the update on the play server
         # Stopped one at a time, in this order
         bundle_shards = ["valley", "isles", "ring", "dungeon"]
 
-        async def warn_shard_is_next(shard, text):
-            """Tells the players on one shard that it's the next to be stopped"""
-            await self.broadcast_json_msg([
-                "",
-                {"text": "[Alert] ", "color":"red"},
-                {"text": text, "color":"white"},
-                {"text": " Please wrap up what you're doing.", "color":"red"},
-            ], shard=shard)
-            await self.broadcast_command("execute as @a[all_worlds=true] at @s run playsounds @s @s master sound minecraft:entity.ravager.celebrate 1.0 2.0 1", shard=shard)
-
         tz = timezone.utc
         now = datetime.now(tz)
         second = timedelta(seconds=1)
@@ -2445,7 +2443,7 @@ Must be run before starting the update on the play server
         stop_time = now + timedelta(seconds=seconds_delay)
 
         # Shown in the tab list from the announcement until the bundle is finished
-        async with self.maintenance_tablist_alert(stop_time, enabled=not debug):
+        async with self.tablist_event("SCHEDULED_MAINTENANCE", stop_time, enabled=not debug):
             if not debug:
                 await self.broadcast_json_msg([
                     "",
@@ -2455,7 +2453,6 @@ Must be run before starting the update on the play server
                     {"text": ". Other shards remain available.", "color":"white"},
                 ])
                 await self.broadcast_command("execute as @a[all_worlds=true] at @s run playsounds @s @s master sound minecraft:entity.ravager.celebrate 1.0 2.0 1")
-                await warn_shard_is_next(bundle_shards[0], f"This shard ({bundle_shards[0]}) is the first to be stopped, in {seconds_delay} seconds.")
 
             async def await_warning_delay():
                 await self.display(ctx, "Giving devs time to wrap up what they're doing")
@@ -2488,30 +2485,39 @@ Must be run before starting the update on the play server
             # shards into the bundle, and the dungeon shard to a work folder that instances are generated from below.
             # --debug copies the shards without stopping them.
             for i, shard in enumerate(bundle_shards):
-                if not debug:
-                    await self.display(ctx, f"Stopping the {shard} shard...")
-                    await self.stop(ctx, shard, owner=message)
+                after = ", ".join(bundle_shards[i + 1:])
+                # Shown under the maintenance event while the shard is processed, e.g. "Bundling isles (next: ring, dungeon)".
+                # The plugin shows an event it doesn't know as its name followed by its shard field, which carries the text
+                progress = f"{shard} (next: {after})" if after else f"{shard} (last)"
+                async with self.tablist_event("BUNDLING", stop_time, shard=progress, enabled=not debug):
+                    if not debug:
+                        # Announced on every shard, as people move between shards while the bundle runs
+                        await self.broadcast_json_msg([
+                            "",
+                            {"text": "[Alert] ", "color":"red"},
+                            {"text": "Update bundle: stopping ", "color":"white"},
+                            {"text": shard, "color":"red"},
+                            {"text": f" now. Next: {after}." if after else " now, the last one.", "color":"white"},
+                        ])
+                        await self.broadcast_command("execute as @a[all_worlds=true] at @s run playsounds @s @s master sound minecraft:entity.ravager.celebrate 1.0 2.0 1")
+                        await self.display(ctx, f"Stopping the {shard} shard...")
+                        await self.stop(ctx, shard, owner=message)
 
-                    # Its players were warned before it went down; warn the next shard's players now
-                    if i + 1 < len(bundle_shards):
-                        next_shard = bundle_shards[i + 1]
-                        await warn_shard_is_next(next_shard, f"{shard} has been stopped for the update bundle. This shard ({next_shard}) is next.")
+                    if not skip_replacements:
+                        await self.replace_stopped_shard(ctx, shard, do_prune=True)
 
-                if not skip_replacements:
-                    await self.replace_stopped_shard(ctx, shard, do_prune=True)
+                    if shard == "dungeon":
+                        await self.copy_dungeon_for_generation(ctx)
+                    else:
+                        await self.display(ctx, f"Copying {shard}...")
+                        await self.run(ctx, f"mkdir -p /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}")
+                        for world in overworld_worlds[shard]:
+                            await self.run(ctx, f"cp -a /home/epic/project_epic/{shard}/{world} /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/")
 
-                if shard == "dungeon":
-                    await self.copy_dungeon_for_generation(ctx)
-                else:
-                    await self.display(ctx, f"Copying {shard}...")
-                    await self.run(ctx, f"mkdir -p /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}")
-                    for world in overworld_worlds[shard]:
-                        await self.run(ctx, f"cp -a /home/epic/project_epic/{shard}/{world} /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/")
-
-                if not debug:
-                    # Nothing after this needs the shard, so don't wait for it to come up
-                    await self.display(ctx, f"Starting the {shard} shard again, without waiting for it...")
-                    await self.start(ctx, shard, wait=False, owner=message)
+                    if not debug:
+                        # Nothing after this needs the shard, so don't wait for it to come up
+                        await self.display(ctx, f"Starting the {shard} shard again, without waiting for it...")
+                        await self.start(ctx, shard, wait=False, owner=message)
 
             if not skip_replacements:
                 await self.replace_structures(ctx)
@@ -3097,6 +3103,17 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
         if len(commandArgs) > len(cmd) + 1:
             min_phase = int(commandArgs[len(cmd) + 1:].strip())
         await self.display(ctx, f"Starting from phase {min_phase} at <t:{int(time.time())}:F>")
+
+        # Stop and backup saves the player data that phase 6 uses, even where it takes no backups (stage, volt).
+        # It is in server_config until phase 4 moves server_config to 0_PREVIOUS
+        if min_phase <= 6 and config.COMMON_WEEKLY_UPDATE_TASKS:
+            redis_data_final = f"{self._server_dir}/server_config/redis_data_final"
+            if min_phase > 4:
+                redis_data_final = f"{self._server_dir}/0_PREVIOUS/server_config/redis_data_final"
+            if not os.path.isdir(redis_data_final):
+                await self.display(ctx, f"ERROR: `{redis_data_final}` doesn't exist. Run `{config.PREFIX}stop and backup` first.")
+                await self.display(ctx, message.author.mention)
+                return
 
         await self.run(ctx, "mkdir -p /home/epic/1_ARCHIVE")
         await self.run(ctx, "mkdir -p /home/epic/0_OLD_BACKUPS")
