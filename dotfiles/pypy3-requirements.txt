@@ -1,0 +1,9 @@
+# pypy3 packages for running utility_code on the admin containers (dotfiles/install.sh).
+# Ubuntu's pypy3 is Python 3.9, too old for the bot image's pins in docker/automation-bot-requirements.txt,
+# which python3 uses instead.
+# Used by quarry. 4.1 and later break its chunk and NBT code.
+bitstring==4.0.2
+mutf8==1.1.0
+PyYAML
+redis
+pytest

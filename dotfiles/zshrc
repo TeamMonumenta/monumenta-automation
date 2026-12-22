@@ -1,0 +1,78 @@
+# Shell setup for the epic account on the admin containers, shared through ~/automation/dotfiles.
+# Linked from ~/.zshrc by dotfiles/install.sh; edit it here and commit. Personal additions go in ~/.localrc.
+
+DOTFILES="${${(%):-%x}:A:h}"
+
+# oh-my-zsh, pinned by install.sh, never updating itself. Our theme and functions are in zsh-custom/;
+# every *.zsh file there is loaded automatically.
+export ZSH="$HOME/.oh-my-zsh"
+ZSH_CUSTOM="$DOTFILES/zsh-custom"
+ZSH_THEME="monumenta"
+zstyle ':omz:update' mode disabled
+COMPLETION_WAITING_DOTS="true"
+DISABLE_UNTRACKED_FILES_DIRTY="true"
+plugins=(git safe-paste)
+if [[ -r "$ZSH/oh-my-zsh.sh" ]]; then
+	source "$ZSH/oh-my-zsh.sh"
+else
+	echo "oh-my-zsh missing: run ~/automation/dotfiles/install.sh" >&2
+	autoload -Uz compinit && compinit
+fi
+
+HISTFILE=~/.histfile
+HISTSIZE=1000000
+SAVEHIST=1000000
+setopt INC_APPEND_HISTORY appendhistory extendedglob nomatch
+unsetopt autocd beep notify share_history
+
+bindkey -e
+bindkey "^[[H" beginning-of-line
+bindkey "^[[F" end-of-line
+# Number pad keys in terminals that send application keypad codes
+bindkey -s "^[Op" "0"; bindkey -s "^[Oq" "1"; bindkey -s "^[Or" "2"; bindkey -s "^[Os" "3"; bindkey -s "^[Ot" "4"
+bindkey -s "^[Ou" "5"; bindkey -s "^[Ov" "6"; bindkey -s "^[Ow" "7"; bindkey -s "^[Ox" "8"; bindkey -s "^[Oy" "9"
+bindkey -s "^[Ol" "."; bindkey -s "^[OM" "^M"; bindkey -s "^[Ok" "+"; bindkey -s "^[Om" "-"; bindkey -s "^[Oj" "*"
+bindkey -s "^[Oo" "/"
+
+# Ctrl-S searches history forward instead of freezing the terminal
+[[ -t 0 ]] && stty -ixon
+
+export EDITOR=vim
+export LESS=FRSX
+unset SSH_ASKPASS
+
+if [[ -x /usr/bin/dircolors ]]; then
+	eval "$(dircolors -b)"
+	alias ls='ls --color=auto'
+	alias grep='grep --color=auto'
+fi
+alias ll='ls -hl'
+alias la='ls -hal'
+alias mv='mv -i'
+alias cp='cp -i'
+alias vi=vim
+alias tree='tree --charset=X'
+
+fixwhitespace() {
+	local file
+	for file in "$@"; do
+		sed -i -e 's|[ \t]*\([\r\n]*\)$|\1|g' "$file"
+	done
+}
+
+# Commits on this shared account are TeamMonumenta's (dotfiles/gitconfig) unless the ssh client says who
+# is connecting: "SetEnv LC_SSH_USER=<name>" in the client's ~/.ssh/config entry for the admin containers.
+case "$LC_SSH_USER" in
+	Combustible)
+		export GIT_AUTHOR_NAME='Byron Marohn' GIT_AUTHOR_EMAIL='combustible@live.com'
+		;;
+	NickNackGus)
+		export GIT_AUTHOR_NAME='Timothy Southwick' GIT_AUTHOR_EMAIL='NickNackGus@gmail.com'
+		export EDITOR=nano GIT_EDITOR=nano
+		;;
+esac
+if [[ -n "$GIT_AUTHOR_NAME" ]]; then
+	export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+fi
+
+[[ -r "$HOME/.localrc" ]] && source "$HOME/.localrc"
