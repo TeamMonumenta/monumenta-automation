@@ -214,11 +214,9 @@ class AutomationBotInstance(commands.Cog):
             "magenta": "InstanceMagenta",
             "orange": "InstanceOrange",
             "pink": "InstancePink",
-            "portal": "DPSAccess",
             "purple": "InstancePurple",
             "reverie": "InstanceReverie",
             "rush": "InstanceRush",
-            "ruin": "DMASAccess",
             "shiftingcity": "InstanceShifting",
             "skt": "InstanceSKT",
             "teal": "InstanceTeal",
@@ -2616,7 +2614,7 @@ Examples:
                 await self.display(ctx, "--skip-replacements specified, will not run replacements on copied worlds")
             elif shard in ("valley", "isles", "ring",):
                 main_shards.append(shard)
-            elif shard in ["white", "orange", "magenta", "lightblue", "yellow", "lime", "pink", "gray", "lightgray", "cyan", "purple", "blue", "brown", "green", "red", "black", "teal", "forum", "tutorial", "reverie", "rush", "willows", "shiftingcity", "labs", "depths", "corridors", "gallery", "portal", "ruin", "hexfall", "skt", "zenith", "indigo", "fortune"]:
+            elif shard in ["white", "orange", "magenta", "lightblue", "yellow", "lime", "pink", "gray", "lightgray", "cyan", "purple", "blue", "brown", "green", "red", "black", "teal", "forum", "tutorial", "reverie", "rush", "willows", "shiftingcity", "labs", "depths", "corridors", "gallery", "hexfall", "skt", "zenith", "indigo", "fortune"]:
                 instance_gen_required.append(shard)
             else:
                 await self.display(ctx, f"Unknown shard specified: {shard}; aborting")

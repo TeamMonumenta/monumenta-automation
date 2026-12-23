@@ -230,8 +230,6 @@ if __name__ == '__main__':
 
         "hexfall": get_dungeon_config("hexfall", "InstanceHexfall"),
         "gallery": get_non_preserved_dungeon_config("gallery"),
-        "portal": get_non_preserved_dungeon_config("portal"),
-        "ruin": get_non_preserved_dungeon_config("ruin"),
         "corridors": get_non_preserved_dungeon_config("corridors"),
         "rush": get_non_preserved_dungeon_config("rush"),
         "depths": get_non_preserved_dungeon_config("depths"),
