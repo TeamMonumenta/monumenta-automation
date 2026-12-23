@@ -1,11 +1,57 @@
 # -*- coding: utf-8 -*-
 
+import argparse
 import datetime
 import asyncio
 #import traceback
 import subprocess
 import os
+import shlex
 import sys
+
+################################################################################
+# Command arguments
+
+class CommandArgumentError(Exception):
+    """A bot command's arguments couldn't be parsed. The message says what was wrong and how to use the command"""
+
+
+class CommandArgumentParser(argparse.ArgumentParser):
+    """argparse for the arguments of a bot command
+
+    The text after the command is split the way a shell would split it, so an argument can hold spaces if it is quoted.
+    argparse's own error handling prints to stderr and exits the process, which would take the whole bot down,
+    so every error raises CommandArgumentError instead, with argparse's message and the usage line.
+    There is no -h/--help: the command's docstring, shown by the help command, says how to use it.
+    """
+
+    def __init__(self, prog, **kwargs):
+        # The usage line goes to Discord, so it isn't wrapped to a terminal's width
+        kwargs.setdefault("formatter_class", lambda prog: argparse.HelpFormatter(prog, width=1000))
+        super().__init__(prog=prog, add_help=False, allow_abbrev=False, **kwargs)
+
+    def parse_text(self, text):
+        """Parses the text after the command name"""
+        try:
+            words = shlex.split(text)
+        except ValueError as ex:
+            self.error(str(ex))
+        return self.parse_args(words)
+
+    def error(self, message):
+        raise CommandArgumentError(f"{message}\n{self.format_usage().strip()}")
+
+    def exit(self, status=0, message=None):
+        self.error(message.strip() if message else "invalid arguments")
+
+
+def comma_separated_ints(text):
+    """argparse type for a comma-separated list of integers, such as 3,5,19"""
+    try:
+        return [int(x) for x in text.split(",") if x.strip()]
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected comma-separated numbers, got {text!r}")
+
 
 ################################################################################
 # Utility Functions

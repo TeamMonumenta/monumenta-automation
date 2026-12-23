@@ -47,7 +47,7 @@ from lib_py3.redis_scoreboard import RedisRBoard
 from minecraft.world import World
 
 from config import Config
-from automation_bot_lib import datestr, escape_triple_backtick, split_string
+from automation_bot_lib import CommandArgumentError, CommandArgumentParser, comma_separated_ints, datestr, escape_triple_backtick, split_string
 
 config = Config()
 
@@ -3095,14 +3095,39 @@ DELETES DUNGEON CORE PROTECT DATA'''
 
     async def action_weekly_update(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''Dangerous!
-Performs the weekly update on the play server. Requires StopAndBackupAction.'''
+Performs the weekly update on the play server. Requires StopAndBackupAction.
 
-        # Check for any arguments
-        commandArgs = message.content[len(config.PREFIX):].strip()
-        min_phase = 0
-        if len(commandArgs) > len(cmd) + 1:
-            min_phase = int(commandArgs[len(cmd) + 1:].strip())
-        await self.display(ctx, f"Starting from phase {min_phase} at <t:{int(time.time())}:F>")
+`{cmdPrefix}weekly update [first phase] [--last <phase>] [--skip <phase> <phase>,<phase>...]`
+Runs phases from the first phase (default 0) to the last (default all), leaving out skipped ones.
+Skipped phases can be separated by spaces or commas, and --skip can be given more than once.'''
+
+        parser = CommandArgumentParser(f"{config.PREFIX}{cmd}")
+        parser.add_argument("first", nargs="?", type=int, default=0, metavar="first phase")
+        parser.add_argument("--last", type=int, default=math.inf, metavar="<phase>")
+        parser.add_argument("--skip", type=comma_separated_ints, nargs="+", action="extend", default=[], metavar="<phase>")
+        try:
+            args = parser.parse_text(message.content[len(config.PREFIX + cmd):])
+            if min(args.first, args.last) < 0:
+                parser.error("phases can't be negative")
+            if args.first > args.last:
+                parser.error(f"the first phase ({args.first}) is after the last ({args.last})")
+        except CommandArgumentError as ex:
+            await self.display(ctx, str(ex))
+            return
+        min_phase = args.first
+        max_phase = args.last
+        # Each value given to --skip is a list, from comma_separated_ints
+        skip_phases = {number for value in args.skip for number in value}
+
+        def phase(number):
+            return min_phase <= number <= max_phase and number not in skip_phases
+
+        phase_text = f"Starting from phase {min_phase}"
+        if max_phase < math.inf:
+            phase_text += f", ending after phase {max_phase}"
+        if skip_phases:
+            phase_text += f", skipping phases {', '.join(str(x) for x in sorted(skip_phases))}"
+        await self.display(ctx, f"{phase_text} at <t:{int(time.time())}:F>")
 
         # Stop and backup saves the player data that phase 6 uses, even where it takes no backups (stage, volt).
         # It is in server_config until phase 4 moves server_config to 0_PREVIOUS
@@ -3119,7 +3144,7 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
         await self.run(ctx, "mkdir -p /home/epic/0_OLD_BACKUPS")
 
         r = redis.Redis(host="redis", port=6379)
-        if min_phase <= 0:
+        if phase(0):
             r.set('monumenta:automation:weekly_update_common_done', 'False')
             common_done = r.get('monumenta:automation:weekly_update_common_done').decode("utf-8")
             await self.display(ctx, "Marked common update tasks as not done")
@@ -3127,7 +3152,7 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
                 raise Exception(f"Tried to set common_done = False but got {common_done} back!")
 
         # Fail if any shards are still running
-        if min_phase <= 1:
+        if phase(1):
             await self.display(ctx, "Checking that all shards are stopped...")
             shards = await self._k8s.list()
             for shard in [shard for shard in self._shards if shard.replace('_', '') in shards]:
@@ -3137,8 +3162,9 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
                     return
 
         # Sanity check to make sure this script is going to process everything that it needs to
-        if min_phase <= 2:
-            files = os.listdir(self._server_dir)
+        # (listed outside the phase, as phase 4 needs the list too)
+        files = os.listdir(self._server_dir)
+        if phase(2):
             for f in files:
                 if f not in ["server_config", "0_PREVIOUS"] and f not in self._shards and not f.startswith("0_DELETING_"):
                     await self.display(ctx, f"ERROR: {self._server_dir} directory contains file {f} which will not be processed!")
@@ -3147,55 +3173,55 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
 
         # Delete previous update data and move current data to 0_PREVIOUS
         await self.cd(ctx, self._server_dir)
-        if min_phase <= 3:
+        if phase(3):
             await self.delete_leftovers_in_background(ctx, self._server_dir)
             await self.delete_in_background(ctx, f"{self._server_dir}/0_PREVIOUS")
             await self.run(ctx, "mkdir 0_PREVIOUS")
 
         # Move everything to 0_PREVIOUS except proxies and build
-        if min_phase <= 4:
+        if phase(4):
             await self.display(ctx, "Moving everything except proxies and build to 0_PREVIOUS...")
             for f in files:
                 if f not in ["0_PREVIOUS", "build",] and not f.startswith("bungee") and not f.startswith("velocity") and not f.startswith("0_DELETING_"):
                     await self.run(ctx, f"mv {f} 0_PREVIOUS/")
 
-        if min_phase <= 5:
+        if phase(5):
             await self.display(ctx, "Getting new server config...")
             await self.run(ctx, f"mv /home/epic/5_SCRATCH/tmpreset/TEMPLATE/server_config {self._server_dir}/")
 
-        if min_phase <= 6 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(6) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Copying playerdata...")
             await self.run(ctx, f"mv {self._server_dir}/0_PREVIOUS/server_config/redis_data_final {self._server_dir}/server_config/redis_data_initial")
 
-        if min_phase <= 7 and "purgatory" in self._shards:
+        if phase(7) and "purgatory" in self._shards:
             await self.display(ctx, "Copying purgatory...")
             await self.run(ctx, f"rm -rf {self._shards['purgatory']}")
             await self.run(ctx, f"mv /home/epic/5_SCRATCH/tmpreset/TEMPLATE/purgatory {self._shards['purgatory']}")
 
-        if min_phase <= 8 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(8) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Clearing temporary redis values")
             r.delete('play:zenithcharmdupecheck')
 
-        if min_phase <= 9 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(9) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Running score changes for players and moving them to spawn...")
             await self.run(ctx, os.path.join(_top_level, "rust/bin/weekly_update_player_scores") + f" {self._server_dir}/server_config/redis_data_initial")
 
-        if min_phase <= 10 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(10) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Running item replacements for players...")
             await self.run(ctx, os.path.join(_top_level, "utility_code/weekly_update_player_data.py") + f" --world {self._server_dir}/server_config/redis_data_initial --datapacks {self._server_dir}/server_config/data/datapacks -j {config.CPU_COUNT}")
 
-        if min_phase <= 11 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(11) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Loading player data back into redis...")
             await self.run(ctx, os.path.join(_top_level, "rust/bin/redis_playerdata_save_load") + f" redis://redis/ play --input {self._server_dir}/server_config/redis_data_initial 1")
 
-        if min_phase <= 12 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(12) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Loading market data back into redis")
             await self.run(ctx, os.path.join(_top_level, "utility_code/market_itemdb_import.py") + f" redis play {self._server_dir}/server_config/redis_data_initial")
 
         ########################################
         # Raffle
 
-        if min_phase <= 13 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(13) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Raffle results:")
             raffle_seed = self.get_raffle_seed()
             if self._rreact["msg_contents"] is not None:
@@ -3209,19 +3235,19 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
         # Raffle
         ########################################
 
-        if min_phase <= 14 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(14) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Refreshing leaderboards")
             await self.run(ctx, os.path.join(_top_level, "rust/bin/leaderboard_update_redis") + " redis://redis/ play " + os.path.join(self._server_dir, "server_config/data/scriptedquests/leaderboards"))
 
-        if min_phase <= 15 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(15) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Restarting rabbitmq")
             await self.restart(ctx, "rabbitmq", owner=message)
 
-        if min_phase <= 16 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(16) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Marking common tasks as complete")
             r.set('monumenta:automation:weekly_update_common_done', 'True')
 
-        if min_phase <= 17:
+        if phase(17):
             await self.display(ctx, "Waiting for common tasks to complete...")
             while True:
                 common_done = r.get('monumenta:automation:weekly_update_common_done').decode("utf-8")
@@ -3232,21 +3258,21 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
                 # Not done yet, wait a bit before polling
                 await asyncio.sleep(5)
 
-        if min_phase <= 18:
+        if phase(18):
             await self.display(ctx, "Running actual weekly update (this will take a while!)...")
             await self.run(ctx, os.path.join(_top_level, f"utility_code/weekly_update.py --last_week_dir {self._server_dir}/0_PREVIOUS/ --output_dir {self._server_dir}/ --build_template_dir /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ -j {config.CPU_COUNT} " + " ".join(self._shards)))
 
         # weekly_update.py was the last use of 0_PREVIOUS
-        if min_phase <= 19:
+        if phase(19):
             await self.delete_in_background(ctx, f"{self._server_dir}/0_PREVIOUS")
 
-        if min_phase <= 20:
+        if phase(20):
             await self.display(ctx, "Pruning scores from expired instances...")
             for shard in self._shards:
                 if shard not in ["build",] and not shard.startswith("bungee") and not shard.startswith("velocity"):
                     await self.run(ctx, os.path.join(_top_level, f"utility_code/prune_scores.py -j {config.CPU_COUNT} {self._shards[shard]}"))
 
-        if min_phase <= 21:
+        if phase(21):
             for shard in self._shards:
                 if shard not in ["build",] and not shard.startswith("bungee") and not shard.startswith("velocity"):
                     await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/valley/banned-ips.json {self._shards[shard]}/")
@@ -3271,18 +3297,18 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
                 #   await self.run(ctx, ["perl", "-p", "-i", "-e", "s|enabled: *false|enabled: true|g", f"{self._shards[shard]}/plugins/BungeeDisplay/config.yml"])
 
         await self.cd(ctx, self._server_dir)
-        if min_phase <= 22:
+        if phase(22):
             await self.display(ctx, "Generating per-shard config...")
             await self.run(ctx, os.path.join(_top_level, "utility_code/gen_server_config.py --play " + " ".join(self._shards.keys())))
 
-        if min_phase <= 23:
+        if phase(23):
             await self.display(ctx, "Checking for broken symbolic links...")
             await self.run(ctx, ["find", self._server_dir, "-path", f"{self._server_dir.rstrip('/')}/0_DELETING_*", "-prune", "-o", "-xtype", "l", "-print"], displayOutput=True)
 
         # Also used by the backup phase below to find the snapshot to back up from
         snap = f"weekly_update_{datetime.now().strftime('%Y_%m_%d')}_post"
 
-        if min_phase <= 24:
+        if phase(24):
             if self._zfs_snapshot_manager is None:
                 await self.display(ctx, "**WARNING! Skipping snapshot! No ZFS snapshot manager configured!**")
             else:
@@ -3292,7 +3318,7 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
 
         # Made from the post-update snapshot, so only where there is one: play. Stage and volt have no snapshot manager,
         # and 1_ARCHIVE isn't mounted there, so that they can't overwrite play's backups
-        if min_phase <= 25 and self._zfs_snapshot_manager is not None:
+        if phase(25) and self._zfs_snapshot_manager is not None:
             if self._post_update_backup_task is not None and not self._post_update_backup_task.done():
                 raise Exception("The previous post-update backup is still running; wait for it to finish, then resume at this phase")
 
@@ -3313,7 +3339,7 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
             await self.display(ctx, f"Backing up post-update artifacts from snapshot `{snap}` in the background...")
             self._post_update_backup_task = asyncio.create_task(self.backup_snapshot_task(ctx, snapshot_dir, folder_name, backup_path))
 
-        if min_phase <= 26 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(26) and config.COMMON_WEEKLY_UPDATE_TASKS:
             # Exports the items in the loot tables for the wiki/compendium and the refined creative inventory mod
             await self.display(ctx, "Exporting loot table items...")
             items_export_dir = f"{self._server_dir}/server_config/data/items"
