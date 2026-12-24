@@ -56,6 +56,7 @@ spec:
       - ip: "127.0.0.1"
         hostnames:
         - "monumenta-rabbit"
+      terminationGracePeriodSeconds: 120
       containers:
       - image: rabbitmq:3.12-management
         name: rabbitmq

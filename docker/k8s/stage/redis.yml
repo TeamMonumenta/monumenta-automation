@@ -45,6 +45,8 @@ spec:
                 operator: In
                 values:
                 - monumenta-18
+      # Redis saves everything to disk when it stops, over a minute for play's
+      terminationGracePeriodSeconds: 300
       containers:
       - image: redis:7.4.6
         name: redis

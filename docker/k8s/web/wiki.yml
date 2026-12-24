@@ -124,6 +124,7 @@ spec:
                 operator: In
                 values:
                 - monumenta-17
+      terminationGracePeriodSeconds: 120
       containers:
       - name: wiki-js
         image: requarks/wiki:2
