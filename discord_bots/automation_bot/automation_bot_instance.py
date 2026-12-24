@@ -38,7 +38,7 @@ _top_level = os.path.abspath(os.path.join(_file, '../'*_file_depth))
 sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "../../utility_code"))
 from lib_py3.zfs_snapshot_manager import ZFSSnapshotManager
 from lib_py3.common import decode_escapes, get_discord_timestamp, int_to_ordinal
-from lib_py3.lockout import LockoutAPI
+from lib_py3.lockout import LockoutAPI, LockoutException
 from lib_py3.raffle import vote_raffle
 from lib_py3.lib_k8s import KubernetesManager
 from lib_py3.lib_sockets import SocketManager
@@ -48,6 +48,10 @@ from minecraft.world import World
 
 from config import Config
 from automation_bot_lib import CommandArgumentError, CommandArgumentParser, comma_separated_ints, datestr, escape_triple_backtick, split_string
+from schedule import (
+    COUNTDOWN, DISCORD_COUNTDOWN_END, NOTICE_SECONDS, ScheduledAction, ScheduleError, ScheduleStore,
+    format_time_left, is_proxy, matching_shards, parse_schedule, unmatched_patterns,
+)
 
 config = Config()
 
@@ -171,7 +175,7 @@ class AutomationBotInstance(commands.Cog):
             "prepare stage bundle": self.action_prepare_stage_bundle,
             "apply stage bundle": self.action_apply_stage_bundle,
             "fetch update bundle": self.action_fetch_update_bundle,
-            "stop at": self.action_stop_at_minute,
+            "schedule": self.action_schedule,
             "stop and backup": self.action_stop_and_backup,
             "weekly update": self.action_weekly_update,
             "get raffle seed": self.action_get_raffle_seed,
@@ -253,6 +257,13 @@ class AutomationBotInstance(commands.Cog):
 
             self._persistence_path = Path(f'/home/epic/4_SHARED/bot_persistence/{self._name}')
             self._persistence_path.mkdir(mode=0o775, parents=True, exist_ok=True)
+
+            # Running schedule commands, as id: (ScheduledAction, task)
+            self._scheduled = {}
+            self._schedule_store = ScheduleStore(self._persistence_path / 'schedule')
+            # Messages about them still to be sent, and what keeps those in order
+            self._schedule_posts = set()
+            self._schedule_post_lock = asyncio.Lock()
 
             self._status_channel = None
             if config.STATUS_CHANNEL:
@@ -1173,27 +1184,28 @@ class AutomationBotInstance(commands.Cog):
 
         return raffle_seed
 
-    async def send_tablist_event(self, event_id, time, shard=None):
+    async def send_tablist_event(self, event_id, time, shard=None, destinations=("*",)):
         """Sends an event to display in the tab list
 
 shard is who the event belongs to, by default this bot (its RabbitMQ host name). The plugin shows it after the event's name
 for events it doesn't know, so it can carry text; it must not be the name of a real shard, as the plugin drops that
-shard's events when it goes offline."""
+shard's events when it goes offline. destinations are the shards that show it."""
         event_data = {
             "shard": shard if shard is not None else config.RABBITMQ["host"],
             "eventName": event_id,
             "timeLeft": time,
             "status": "STARTING" if time > 0 else "IN_PROGRESS",
         }
-        await self._socket.send_packet_async("*", "monumenta.eventbroadcast.update", event_data)
+        for destination in destinations:
+            await self._socket.send_packet_async(destination, "monumenta.eventbroadcast.update", event_data)
 
     @contextlib.asynccontextmanager
-    async def tablist_event(self, event_id, stop_time, shard=None, enabled=True):
+    async def tablist_event(self, event_id, stop_time, shard=None, enabled=True, get_destinations=lambda: ["*"]):
         """Shows an event in the tab list for as long as the `async with` block runs
 
 It counts down to stop_time, then shows the event as in progress. The plugin drops an event from the
 tab list three minutes after its last update, so the event is sent again every 30 seconds. shard is as
-for send_tablist_event."""
+for send_tablist_event. get_destinations is called each time, so shards that start later show it too."""
         if not enabled:
             yield
             return
@@ -1202,7 +1214,7 @@ for send_tablist_event."""
             while True:
                 seconds_left = max(0, int((stop_time - datetime.now(timezone.utc)).total_seconds()))
                 try:
-                    await self.send_tablist_event(event_id, seconds_left, shard)
+                    await self.send_tablist_event(event_id, seconds_left, shard, get_destinations())
                 except Exception as e:
                     # A missed update is fixed by the next one; don't let it end the event
                     logger.warning("Failed to send the %s tab list event: %s", event_id, e)
@@ -1216,7 +1228,10 @@ for send_tablist_event."""
             sender.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await sender
-            await self.send_tablist_event(event_id, -1, shard)
+            try:
+                await self.send_tablist_event(event_id, -1, shard, get_destinations())
+            except Exception as e:
+                logger.warning("Failed to clear the %s tab list event; it expires by itself: %s", event_id, e)
 
     async def delete_in_background(self, ctx: discord.ext.commands.Context, path):
         """Renames a directory to 0_DELETING_<name>_<random>, then deletes it in the background; does nothing if it doesn't exist
@@ -1842,6 +1857,11 @@ Syntax:
 Syntax:
 `{cmdPrefix}stop shard *`
 `{cmdPrefix}stop shard valley isles orange'''
+        if message.content[len(config.PREFIX + cmd):].split()[:1] == ["at"]:
+            # Never a list of shards. Only the bot that has the command answers, as several share a channel
+            if "schedule" in self._commands:
+                await self.display(ctx, f"Use `{config.PREFIX}schedule stop --at <minute> --shards velocity* --reason <reason>`; see `{config.PREFIX}help schedule`")
+            return
         await self._start_stop_restart_common(ctx, cmd, message, self.stop)
 
     async def action_restart(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
@@ -2831,136 +2851,296 @@ Downloads the weekly update bundle from the build server and unpacks it'''
         await self.display(ctx, "Build server template data retrieved and ready for update.")
         await self.display(ctx, message.author.mention)
 
-    async def action_stop_at_minute(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
-        '''Starts a proxy shutdown timer the next HH:MM for the minute specified
+    async def action_schedule(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
+        '''Stops or restarts shards, or turns on maintenance mode, at a set time, with a countdown for players
 
-Optionally, set a reason. The default reason is "maintenance":
-{cmdPrefix}stop at 15
-{cmdPrefix}stop at 0 weekly update
-If the reason is weekly update, and the timer has at least 5 minutes left,
-old coreprotect data will be removed at the 5 minute mark.
+`{cmdPrefix}schedule stop|restart --at|--in <time> --shards <shards> [--reason <reason>]`
+`{cmdPrefix}schedule maintenance --at|--in <time> [--reason <reason>]`
+`{cmdPrefix}schedule list`
+`{cmdPrefix}schedule cancel [id]`
+
+--at takes a minute (the next time the clock is at that minute past the hour) or a Discord timestamp from `{cmdPrefix}get timestamp`.
+--in takes a time from now, such as `15 minutes` or `1h30m`.
+--shards takes running shards on any host, separated by spaces or commas. `*` is every shard and proxy, and `zenith*` is every shard starting with zenith.
+--reason is shown to players. It goes last and doesn't need quotes.
+
+Players are told up to an hour before. Only players on the affected shards see the countdown, or everyone if a proxy is one of them.
+Schedules are kept if the bot restarts. One that comes due while the bot is down is reported, not run.
+
+Examples:
+`{cmdPrefix}schedule restart --in 15 minutes --shards zenith* --reason Plugin hotfix`
+`{cmdPrefix}schedule stop --at 0 --shards * --reason Weekly update`
 '''
 
-        commandArgs = message.content[len(config.PREFIX + cmd) + 1:].strip().split(maxsplit=1)
-        reason = "maintenance"
-        if len(commandArgs) == 0:
-            await self.display(ctx, "Error: Please specify at which minute past the hour to stop.")
-            await self.display(ctx, message.author.mention)
-            return
-        if len(commandArgs) >= 2:
-            reason = commandArgs[1]
+        words = message.content[len(config.PREFIX + cmd):].split(maxsplit=1)
+        action = words[0] if words else ""
+        arguments = words[1] if len(words) > 1 else ""
+
+        if action == "list" and not arguments:
+            await self._schedule_list(ctx)
+        elif action == "cancel":
+            await self._schedule_cancel(ctx, arguments.strip())
+        elif action in ("stop", "restart", "maintenance"):
+            await self._schedule_add(ctx, f"{config.PREFIX}{cmd}", action, arguments, message)
+        else:
+            await self.help_internal(ctx, [cmd], message.author)
+
+    async def _schedule_add(self, ctx: discord.ext.commands.Context, prog, action, arguments, message: discord.Message):
+        """Checks a new scheduled action, saves it and starts waiting for its time"""
         try:
-            target_minute = int(commandArgs[0])
-        except Exception:
-            await self.display(ctx, f"Error: Minute must be an integer: {commandArgs[0]!r}")
-            await self.display(ctx, message.author.mention)
+            unix_time, patterns, reason = parse_schedule(prog, action, arguments, datetime.now(timezone.utc))
+        except CommandArgumentError as ex:
+            await self.display_verbatim(ctx, str(ex))
             return
 
-        if target_minute not in range(60):
-            await self.display(ctx, f"Error: Minute must be in 0..59: {target_minute}")
-            await self.display(ctx, message.author.mention)
+        shards = []
+        if action != "maintenance":
+            running = await self._running_shards()
+            unmatched = unmatched_patterns(patterns, running)
+            if unmatched:
+                await self.display(ctx, f"No running shard matches `{' '.join(unmatched)}`, so nothing was scheduled")
+                return
+            shards = matching_shards(patterns, running)
+            for shard in shards:
+                lockout = await self.check_lockout(ctx, message.author.name, shard)
+                if lockout and lockout.expiration.timestamp() > unix_time:
+                    await self.display(ctx, "That lockout lasts past the scheduled time, so nothing was scheduled")
+                    return
+
+        scheduled = ScheduledAction(
+            id=self._schedule_store.next_id(), action=action, time=unix_time, patterns=patterns, reason=reason,
+            author_name=message.author.name, author_id=message.author.id, channel_id=message.channel.id, shards=shards,
+        )
+        self._schedule_store.save(scheduled)
+        self._schedule_start(ctx, scheduled)
+
+        text = f"Scheduled #{scheduled.id}: {scheduled.summary} at {get_discord_timestamp(unix_time, ':F')} ({get_discord_timestamp(unix_time, ':R')})"
+        if shards:
+            text += f"\nShards: {', '.join(shards)}"
+        self._schedule_post(ctx, f"{text}\nCancel with `{prog} cancel {scheduled.id}`")
+
+    async def _schedule_list(self, ctx: discord.ext.commands.Context):
+        """Lists what is scheduled, soonest first"""
+        lines = []
+        for scheduled, _ in sorted(self._scheduled.values(), key=lambda entry: entry[0].time):
+            lines.append(f"#{scheduled.id}: {scheduled.summary} at {get_discord_timestamp(scheduled.time, ':F')}"
+                         f" ({get_discord_timestamp(scheduled.time, ':R')}) by `{scheduled.author_name}`")
+        await self.display(ctx, "\n".join(lines) or "Nothing is scheduled")
+
+    async def _schedule_cancel(self, ctx: discord.ext.commands.Context, id_text):
+        """Cancels a scheduled action by its id, or the only one there is"""
+        if not id_text and len(self._scheduled) == 1:
+            id_text = str(next(iter(self._scheduled)))
+        id_text = id_text.lstrip("#")
+        if not id_text.isdecimal() or int(id_text) not in self._scheduled:
+            await self.display(ctx, "Which one?" if self._scheduled and not id_text else "There is no scheduled action with that id")
+            await self._schedule_list(ctx)
             return
 
-        tz = timezone.utc
-        second = timedelta(seconds=1)
-        now = datetime.now(tz)
-        stop_time = datetime(now.year, now.month, now.day, now.hour, target_minute, tzinfo=tz)
-        if stop_time < now:
-            stop_time += timedelta(hours=1)
+        scheduled, task = self._scheduled[int(id_text)]
+        if scheduled.seconds_left <= 0:
+            await self.display(ctx, f"#{scheduled.id} has already started")
+            return
+        self._schedule_store.delete(scheduled.id)
+        del self._scheduled[scheduled.id]
+        task.cancel()
+        self._schedule_post(ctx, f"Cancelled #{scheduled.id}: {scheduled.summary}")
+        await self._schedule_tell_cancelled(scheduled)
 
-        countdown_targets = sorted([
-            60 * 50,
-            60 * 40,
-            60 * 30,
-            60 * 20,
-            60 * 10,
-            60 * 7,
-            60 * 5,
-            60 * 3,
-            60 * 2,
-            60,
-            30,
-            15,
-            5,
-            4,
-            3,
-            2,
-            1,
-        ], reverse=True)
+    def resume_scheduled(self):
+        """Picks up the actions that were scheduled before the bot restarted"""
+        actions, errors = self._schedule_store.load()
+        fallback_channel = self._bot.get_channel(config.CHANNELS[0])
+        for path, ex in errors:
+            logger.error("Can't read scheduled action %s: %s", path, ex)
+            self._schedule_post(fallback_channel, f"**ERROR**: Can't read scheduled action `{path}`, so it won't run")
+        for scheduled in actions:
+            channel = self._bot.get_channel(scheduled.channel_id) or fallback_channel
+            if scheduled.seconds_left > 0:
+                self._schedule_start(channel, scheduled, resumed=True)
+                self._schedule_post(channel, f"Still scheduled after a bot restart: #{scheduled.id}: {scheduled.summary}"
+                                    f" {get_discord_timestamp(scheduled.time, ':R')}")
+            elif channel is None:
+                logger.error("No channel to report a missed scheduled action in; keeping it for the next start: %s", scheduled)
+            else:
+                self._schedule_store.delete(scheduled.id)
+                self._schedule_post(channel, f"<@{scheduled.author_id}> #{scheduled.id}: {scheduled.summary} was due"
+                                    f" {get_discord_timestamp(scheduled.time, ':R')}, but the bot restarted before finishing it."
+                                    f" It won't be tried again; check `{config.PREFIX}list shards`")
 
-        await self.send_tablist_event("SCHEDULED_MAINTENANCE", ((stop_time - now) / second) // 1)
-        await self.broadcast_json_msg([
-                                 "",
-                                 {"text":"[Alert] ", "color":"red"},
-                                 {"text":"Monumenta is going down at ", "color":"white"},
-                                 {"text":stop_time.strftime('%I:%M %p UTC'), "color":"red"},
-                                 {"text":". " + reason + ". Check our discord for details.", "color":"white"}
-                             ])
-        await self.display(ctx, f"Server stopping at <t:{int(stop_time.timestamp())}> (<t:{int(stop_time.timestamp())}:R>)")
+    async def wait_for_scheduled(self):
+        """Waits until nothing is scheduled any more"""
+        while self._scheduled or self._schedule_posts:
+            await asyncio.sleep(1)
 
-        def seconds_to_string(seconds):
-            if seconds == 0:
-                return "now"
-            if seconds == 1:
-                return "1 second"
-            if seconds < 60:
-                return f"{seconds} seconds"
+    def _schedule_start(self, ctx: discord.ext.commands.Context, scheduled, resumed=False):
+        """Starts waiting for a scheduled action's time"""
+        task = asyncio.create_task(self._schedule_run(ctx, scheduled, resumed))
+        self._scheduled[scheduled.id] = (scheduled, task)
 
-            minutes = seconds // 60
-            if minutes == 1:
-                return "1 minute"
-            return f"{minutes} minutes"
+    def _schedule_post(self, ctx: discord.ext.commands.Context, text):
+        """Sends a message in the background, after the ones before it. The countdown never waits for Discord, which may be rate limiting the bot"""
+        async def post():
+            async with self._schedule_post_lock:
+                try:
+                    await self.display(ctx, text)
+                except Exception:
+                    logger.exception("Failed to send a message about a scheduled action: %s", text)
 
-        async def send_broadcast_stop_msg(seconds):
-            await self.send_tablist_event("SCHEDULED_MAINTENANCE", seconds)
-            time_left = seconds_to_string(seconds)
-            await self.broadcast_json_msg([
-                                 "",
-                                 {"text":"[Alert] ", "color":"red"},
-                                 {"text":"The Monumenta server is stopping in ", "color":"white"},
-                                 {"text":time_left, "color":"red"},
-                                 {"text":". " + reason + ". Check our discord for details."}
-                             ])
-            await self.display(ctx, f"{time_left} to stop")
+        task = asyncio.create_task(post())
+        self._schedule_posts.add(task)
+        task.add_done_callback(self._schedule_posts.discard)
 
-        while countdown_targets:
-            next_target = countdown_targets.pop(0)
-            remaining_seconds = (stop_time - datetime.now(tz)) / second
-            if remaining_seconds < next_target:
+    def _online_shards(self):
+        """The names of the shards and proxies on any host that are sending heartbeats"""
+        if self._socket is None:
+            return set()
+        return {name for name, heartbeat in self._socket.remote_heartbeats().items()
+                if heartbeat.get("server-type", "minecraft") in ("minecraft", "proxy")}
+
+    async def _running_shards(self, also=()):
+        """The names of the shards and proxies on any host that are set to run
+
+        Kubernetes doesn't say which deployments are shards, so those are the ones in this bot's config, the ones
+        sending heartbeats, the names in also, and the ones named like a proxy.
+        """
+        deployments = await self._k8s.list()
+        known = set(self._shards) | self._online_shards() | set(also) | {name for name in deployments if is_proxy(name)}
+        return {name for name in known if deployments.get(name, {}).get("replicas") == 1}
+
+    def _schedule_audience(self, scheduled):
+        """The shards whose players are affected, as destinations for a broadcast"""
+        if scheduled.action == "maintenance":
+            return ["*"]
+        affected = matching_shards(scheduled.patterns, self._online_shards() | set(scheduled.shards))
+        return ["*"] if any(is_proxy(shard) for shard in affected) else affected
+
+    async def _schedule_tell(self, destinations, text, highlight, rest):
+        """Shows an alert to the players on some shards. Not getting through to them doesn't hold up the action"""
+        try:
+            for shard in destinations:
+                await self.broadcast_json_msg([
+                    "",
+                    {"text": "[Alert] ", "color": "red"},
+                    {"text": text, "color": "white"},
+                    {"text": highlight, "color": "red"},
+                    {"text": rest, "color": "white"},
+                ], shard=shard)
+        except Exception as ex:
+            logger.warning("Failed to tell players about a scheduled action: %s", ex)
+
+    async def _schedule_tell_cancelled(self, scheduled):
+        """Tells everyone that an action isn't happening, if they were told that it would"""
+        if scheduled.seconds_left < NOTICE_SECONDS:
+            what = {"stop": "shutdown", "restart": "restart", "maintenance": "maintenance"}[scheduled.action]
+            await self._schedule_tell(["*"], f"The {what} scheduled for ", self._schedule_clock(scheduled), " was cancelled.")
+
+    @staticmethod
+    def _schedule_clock(scheduled):
+        return datetime.fromtimestamp(scheduled.time, timezone.utc).strftime('%I:%M %p UTC')
+
+    async def _schedule_run(self, ctx: discord.ext.commands.Context, scheduled, resumed):
+        """Waits for a scheduled action's time, counting down for players, then does it and reports the result"""
+        # Players have been told already if the bot restarted within the last hour before it
+        announce = not resumed or scheduled.seconds_left > NOTICE_SECONDS
+        try:
+            await asyncio.sleep(max(0, scheduled.seconds_left - NOTICE_SECONDS))
+
+            stop_time = datetime.fromtimestamp(scheduled.time, timezone.utc)
+            async with self.tablist_event("SCHEDULED_MAINTENANCE", stop_time, shard=f"schedule-{scheduled.id}",
+                                          get_destinations=lambda: self._schedule_audience(scheduled)):
+                await self._schedule_countdown(ctx, scheduled, announce=announce)
+                self._schedule_post(ctx, f"Starting #{scheduled.id}: {scheduled.summary}")
+                await self._schedule_act(scheduled)
+            self._schedule_post(ctx, f"Finished #{scheduled.id}: {scheduled.summary} <@{scheduled.author_id}>")
+        except LockoutException as ex:
+            self._schedule_post(ctx, f"A lockout prevented #{scheduled.id}: {scheduled.summary} <@{scheduled.author_id}>\n{ex}")
+            await self._schedule_tell_cancelled(scheduled)
+        except Exception as ex:
+            logger.exception("Scheduled action failed: %s", scheduled)
+            text = str(ex) if isinstance(ex, ScheduleError) else repr(ex)
+            self._schedule_post(ctx, f"**ERROR** in #{scheduled.id}: {scheduled.summary} <@{scheduled.author_id}>\n```\n{escape_triple_backtick(text)}\n```")
+
+        # Not reached if the task is cancelled: when the bot is shutting down, the saved file is what resumes this
+        self._schedule_store.delete(scheduled.id)
+        self._scheduled.pop(scheduled.id, None)
+
+    async def _schedule_countdown(self, ctx: discord.ext.commands.Context, scheduled, announce):
+        """Returns at a scheduled action's time, having told players on the way
+
+        announce is whether everyone is told at the start, and not only the players affected.
+        """
+        everyone = self._schedule_audience(scheduled) == ["*"]
+        verb = {"stop": "stopping", "restart": "restarting", "maintenance": "going into maintenance"}[scheduled.action]
+        end = "" if scheduled.reason[-1] in ".!?" else "."
+        details = f". {scheduled.reason}{end}" + (" Check our Discord for details." if everyone else "")
+
+        if announce:
+            who = "Monumenta is" if everyone else f"{', '.join(scheduled.shards)} {'is' if len(scheduled.shards) == 1 else 'are'}"
+            minutes = max(60, math.ceil(scheduled.seconds_left / 60) * 60)
+            await self._schedule_tell(["*"], f"{who} {verb} at ", f"{self._schedule_clock(scheduled)} (in {format_time_left(minutes)})", details)
+
+        for mark in COUNTDOWN:
+            delay = scheduled.seconds_left - mark
+            if delay < 0:
                 continue
-            try:
-                async with asyncio.timeout(remaining_seconds - next_target):
-                    while True:
-                        await asyncio.sleep(3)
-                        remaining_seconds = (stop_time - datetime.now(tz)) / second
-                        await self.send_tablist_event("SCHEDULED_MAINTENANCE", remaining_seconds)
-            except TimeoutError:
-                pass
+            await asyncio.sleep(delay)
+            time_left = format_time_left(mark)
+            if mark >= DISCORD_COUNTDOWN_END:
+                self._schedule_post(ctx, f"#{scheduled.id}: {time_left} left")
+            audience = self._schedule_audience(scheduled)
+            await self._schedule_tell(audience, f"{'Monumenta' if everyone else 'This shard'} is {verb} in ", time_left, details)
+            if mark == 15 and scheduled.action != "maintenance":
+                try:
+                    for shard in audience:
+                        await self.broadcast_command('save-all', shard=shard)
+                except Exception as ex:
+                    logger.warning("Failed to save shards before a scheduled action: %s", ex)
+        await asyncio.sleep(max(0, scheduled.seconds_left))
 
-            if next_target == 60 * 5 and "weekly update" in reason:
-                await self.display(ctx, "Clearing coreprotect data older than 30 days")
-                for shard in self._shards:
-                    if "plots" in shard:
-                        await self.broadcast_command('co purge t:180d', shard=shard)
-                    elif shard not in ["build",]:
-                        await self.broadcast_command('co purge t:30d', shard=shard)
-            if next_target == 15:
-                await self.broadcast_command('save-all')
+    async def _schedule_act(self, scheduled):
+        """Does what was scheduled"""
+        if scheduled.action == "maintenance":
+            await self.broadcast_command('maintenance on', server_type="proxy")
+            return
 
-            await send_broadcast_stop_msg(next_target)
+        shards = matching_shards(scheduled.patterns, await self._running_shards(also=scheduled.shards))
+        if not shards:
+            raise Exception("none of the shards are running any more")
+        # All of them are checked before any is touched, so a lockout can't leave this half done
+        lockout_api = LockoutAPI(config.K8S_NAMESPACE)
+        for shard in shards:
+            lockout = await lockout_api.check(shard)
+            if lockout is not None and lockout.owner != scheduled.author_name:
+                raise lockout.as_discord_exception()
 
-        # Stop velocity (I guess you could uh... run maintenance?)
-        await self.broadcast_command('maintenance on', server_type="proxy")
-        await asyncio.sleep(5)
-        # TODO: don't hardcode velocity instances here - label k8s deployments with their server type
-        # (minecraft/proxy) and select proxies by that label. Stopped shards send no heartbeats, so their
-        # type can't come from network relay.
-        shards = await self._k8s.list()
-        velocityShards = list(filter(lambda x: (x.startswith("velocity")), shards))
-        await self.stop(ctx, velocityShards, owner=message)
+        # Proxies go down first and come back last, so nobody is moved between shards that are stopping.
+        # This uses Kubernetes directly, as self.stop() and self.start() wait for Discord. A step that fails doesn't
+        # prevent the ones after it, but being cancelled does: the bot is exiting, and reports it when it is back.
+        errors = []
 
-        await self.display(ctx, message.author.mention)
-        await self.send_tablist_event("SCHEDULED_MAINTENANCE", -1)
+        async def attempt(step, names):
+            if names:
+                try:
+                    await step(names)
+                except Exception as ex:
+                    logger.exception("Part of a scheduled action failed: %s", scheduled)
+                    errors.append(str(ex))
+
+        proxies = [shard for shard in shards if is_proxy(shard)]
+        others = [shard for shard in shards if not is_proxy(shard)]
+        await attempt(self._k8s.stop, proxies)
+        await attempt(self._k8s.stop, others)
+        if scheduled.action == "restart":
+            # Starting a shard whose old pod is still shutting down would have two servers using one world
+            deployments = await self._k8s.list()
+            stuck = [shard for shard in shards if "pod_name" in deployments[shard]]
+            await attempt(self._k8s.start, [shard for shard in others if shard not in stuck])
+            await attempt(self._k8s.start, [shard for shard in proxies if shard not in stuck])
+            if stuck:
+                errors.append(f"Not started again, as they took too long to stop: {', '.join(stuck)}")
+        if errors:
+            raise ScheduleError("\n".join(errors))
 
     async def action_stop_and_backup(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''Dangerous!
@@ -3094,6 +3274,7 @@ DELETES DUNGEON CORE PROTECT DATA'''
     async def action_weekly_update(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''Dangerous!
 Performs the weekly update on the play server. Requires StopAndBackupAction.
+Maintenance mode is on when the proxies are started again.
 
 `{cmdPrefix}weekly update [first phase] [--last <phase>] [--skip <phase> <phase>,<phase>...]`
 Runs phases from the first phase (default 0) to the last (default all), leaving out skipped ones.
@@ -3289,13 +3470,9 @@ Skipped phases can be separated by spaces or commas, and --skip can be given mor
                     await self.run(ctx, f"mkdir -p {self._shards[shard]}/plugins")
                     await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps {self._shards[shard]}/plugins/MonumentaWarps")
 
-                # Enable maintenance mode on all bungee shards
-                # Maintenance mode should be enabled via ~stop at
-                # if shard.startswith("bungee"):
-                #   await self.run(ctx, ["perl", "-p", "-i", "-e", "s|enabled: *false|enabled: true|g", f"{self._shards[shard]}/plugins/BungeeDisplay/config.yml"])
-
         await self.cd(ctx, self._server_dir)
         if phase(22):
+            # This also turns on maintenance mode on the proxies
             await self.display(ctx, "Generating per-shard config...")
             await self.run(ctx, os.path.join(_top_level, "utility_code/gen_server_config.py --play " + " ".join(self._shards.keys())))
 
