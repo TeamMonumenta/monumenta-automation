@@ -6,13 +6,9 @@ import glob
 import os
 import re
 import shutil
-import uuid
 import copy
 from pathlib import Path
-import yaml
 from lib_py3.common import eprint, get_shard_base_name, get_shard_number
-
-MONUMENTA_NAMESPACE = uuid.UUID('444c3990-e4e4-4c28-97c7-a8f6b1f09d30')
 
 def get_alt_version(alt_version, original_path_str, relative_to=Path('.')):
     """Returns alternate versions of a path, or the original if not found.
@@ -62,8 +58,6 @@ def get_server_domain(servername):
         return 'playerbuild'
     if servername == 'build2':
         return 'build2'
-    if servername == 'tutorial':
-        return 'tutorial'
     return SERVER_TYPE
 
 
@@ -214,24 +208,6 @@ def gen_server_config(servername, force=False):
                 if not os.path.islink(filepath) and filename not in warned_jars:
                     eprint("Warning: Non-symlink plugin jar detected: " + filename)
 
-    ################################################################################
-    # Fix plan UUIDs
-    ################################################################################
-
-    plan_server_info_path = f"{servername}/plugins/Plan/ServerInfoFile.yml"
-    if os.path.isfile(plan_server_info_path):
-        with open(plan_server_info_path, 'r') as fp:
-            plan_server_info_contents = yaml.load(fp, Loader=yaml.FullLoader)
-
-        shard_uuid = uuid.uuid5(MONUMENTA_NAMESPACE, servername)
-        shard_numeric_id = hash(shard_uuid) & ((1 << 31) - 1)
-
-        plan_server_info_contents["Server"]["ID"] = shard_numeric_id
-        plan_server_info_contents["Server"]["UUID"] = str(shard_uuid)
-
-        with open(plan_server_info_path, 'w') as fp:
-            yaml.dump(plan_server_info_contents, fp, indent=4, allow_unicode=True, sort_keys=False)
-
     print("Success - " + servername)
 
 if __name__ == '__main__':
@@ -270,7 +246,6 @@ if __name__ == '__main__':
         ('plugins/BKCommonLib/config.yml',),
         ('plugins/CoreProtect/config.yml',),
         ('plugins/FastAsyncWorldEdit/config.yml',),
-        ('plugins/FastAsyncWorldEdit/config-legacy.yml', "wand-item:", "wand-item: {}".format("minecraft:diamond_axe" if SERVER_TYPE == 'build' else "minecraft:knowledge_book")),
         ('plugins/FastAsyncWorldEdit/worldedit-config.yml', "wand-item:", "wand-item: {}".format("minecraft:diamond_axe" if SERVER_TYPE == 'build' else "minecraft:knowledge_book")),
         ('plugins/FastAsyncVoxelSniper/config.yml',),
         ('plugins/NBTEditor/config.yml',),
@@ -330,6 +305,7 @@ if __name__ == '__main__':
         ('plugins/MonumentaCommon.jar', '../../server_config/plugins/MonumentaCommon.jar'),
         ('plugins/MonumentaNetworkRelay.jar', '../../server_config/plugins/MonumentaNetworkRelay.jar'),
         ('plugins/monumenta-network-relay/config.yaml', '../../../server_config/data/plugins/proxy/monumenta-network-relay/config.yaml'),
+        ('plugins/MonumentaExceptionReporter.jar', '../../server_config/plugins/MonumentaExceptionReporter.jar'),
         ('plugins/MonumentaRedisSync.jar', '../../server_config/plugins/MonumentaRedisSync.jar'),
         ('plugins/nuvotifier.jar', '../../server_config/plugins/nuvotifier.jar'),
         ('plugins/nuvotifier', '../../server_config/data/plugins/proxy/nuvotifier'),
@@ -353,11 +329,6 @@ if __name__ == '__main__':
         ('plugins/premiumvanish/velocity-config.yml', '../../../server_config/data/plugins/proxy/premiumvanish/velocity-config.yml'),
     ]
 
-    proxy_plan = [
-        ('plugins/Plan.jar', '../../server_config/plugins/Plan.jar'), # TODO: how to use same config?
-        ('plugins/plan/config.yml', '../../../server_config/data/server_config_template/plugins/plan/config.yml'),
-    ]
-
     server_config_min = purgatory_min + [
         ('plugins/PlaceholderAPI', '../../server_config/plugins/PlaceholderAPI'),
         ('plugins/BKCommonLib.jar', '../../server_config/plugins/BKCommonLib.jar'),
@@ -378,8 +349,10 @@ if __name__ == '__main__':
 
     monumenta = [
         ('plugins/MonumentaCommon.jar', '../../server_config/plugins/MonumentaCommon.jar'),
+        ('plugins/MonumentaCommon/utc_offset.json', '../../../server_config/data/plugins/all/MonumentaCommon/utc_offset.json'),
         ('plugins/MonumentaNetworkRelay.jar', '../../server_config/plugins/MonumentaNetworkRelay.jar'),
         ('plugins/MonumentaExceptionReporter.jar', '../../server_config/plugins/MonumentaExceptionReporter.jar'),
+        ('plugins/MonumentaTaskBot.jar', '../../server_config/plugins/MonumentaTaskBot.jar'),
         ('plugins/MonumentaWorldManagement.jar', '../../server_config/plugins/MonumentaWorldManagement.jar'),
         ('plugins/MonumentaWorldManagement/config.yml', '../../../server_config/data/plugins/{servername}/MonumentaWorldManagement/config.yml'),
         ('plugins/Monumenta.jar', '../../server_config/plugins/Monumenta.jar'),
@@ -392,12 +365,15 @@ if __name__ == '__main__':
         ('plugins/Monumenta/DataCollection', '/home/epic/3_DOMAIN_SHARED/DataCollection'),
         ('plugins/Monumenta/DepthsStats', '/home/epic/3_DOMAIN_SHARED/DepthsStats'),
         ('plugins/Monumenta/seasonalevents', '../../../server_config/data/plugins/all/Monumenta/seasonalevents'),
+        ('plugins/Monumenta/tlaxan_crafter', '../../../server_config/data/plugins/all/Monumenta/tlaxan_crafter'),
         ('plugins/Monumenta/images', '../../../server_config/data/plugins/all/Monumenta/images'),
         ('plugins/Monumenta/InfinityTower/TowerMobs.json', '../../../../server_config/data/plugins/valley/Monumenta/InfinityTower/TowerMobs.json'),
         ('plugins/Monumenta/InfinityTower/InfinityTowerDefault.json', '../../../../server_config/data/plugins/valley/Monumenta/InfinityTower/InfinityTowerDefault.json'),
         ('plugins/Monumenta/properties/CommonProperties.json', '../../../../server_config/data/plugins/all/Monumenta/properties/CommonProperties.json'),
         ('plugins/Monumenta/properties/LocalProperties.json', '../../../../server_config/data/plugins/{servername}/Monumenta/properties/LocalProperties.json'),
         ('plugins/MonumentaWarps.jar', '../../server_config/plugins/MonumentaWarps.jar'),
+        ('plugins/MonumentaRunestones.jar', '../../server_config/plugins/MonumentaRunestones.jar'),
+        ('plugins/MonumentaRunestones', '../../server_config/data/plugins/all/MonumentaRunestones'),
         ('plugins/ChestSort.jar', '../../server_config/plugins/ChestSort.jar'),
         ('plugins/ChestSort/categories', '../../../server_config/data/plugins/all/ChestSort/categories'),
         ('plugins/HolographicDisplays.jar', '../../server_config/plugins/HolographicDisplays.jar'),
@@ -407,34 +383,36 @@ if __name__ == '__main__':
         ('plugins/prometheus-exporter.jar', '../../server_config/plugins/prometheus-exporter.jar'),
         ('plugins/ScriptedQuests.jar', '../../server_config/plugins/ScriptedQuests.jar'),
         ('plugins/ScriptedQuests/translations', '/home/epic/3_DOMAIN_SHARED/translations'),
-        ('plugins/ScriptedQuests/compass/{servername}', '../../../../server_config/data/scriptedquests/compass/{servername}'),
-        ('plugins/ScriptedQuests/compass/common', '../../../../server_config/data/scriptedquests/compass/common'),
-        ('plugins/ScriptedQuests/clickables/{servername}', '../../../../server_config/data/scriptedquests/clickables/{servername}'),
-        ('plugins/ScriptedQuests/clickables/common', '../../../../server_config/data/scriptedquests/clickables/common'),
-        ('plugins/ScriptedQuests/death/{servername}', '../../../../server_config/data/scriptedquests/death/{servername}'),
-        ('plugins/ScriptedQuests/death/common', '../../../../server_config/data/scriptedquests/death/common'),
-        ('plugins/ScriptedQuests/login/{servername}', '../../../../server_config/data/scriptedquests/login/{servername}'),
-        ('plugins/ScriptedQuests/login/common', '../../../../server_config/data/scriptedquests/login/common'),
-        ('plugins/ScriptedQuests/npcs/{servername}', '../../../../server_config/data/scriptedquests/npcs/{servername}'),
-        ('plugins/ScriptedQuests/npcs/common', '../../../../server_config/data/scriptedquests/npcs/common'),
-        ('plugins/ScriptedQuests/races/{servername}', '../../../../server_config/data/scriptedquests/races/{servername}'),
-        ('plugins/ScriptedQuests/races/common', '../../../../server_config/data/scriptedquests/races/common'),
-        ('plugins/ScriptedQuests/growables/{servername}', '../../../../server_config/data/scriptedquests/growables/{servername}'),
-        ('plugins/ScriptedQuests/growables/common', '../../../../server_config/data/scriptedquests/growables/common'),
-        ('plugins/ScriptedQuests/guis/{servername}', '../../../../server_config/data/scriptedquests/guis/{servername}'),
-        ('plugins/ScriptedQuests/guis/common', '../../../../server_config/data/scriptedquests/guis/common'),
-        ('plugins/ScriptedQuests/traders/{servername}', '../../../../server_config/data/scriptedquests/traders/{servername}'),
-        ('plugins/ScriptedQuests/traders/common', '../../../../server_config/data/scriptedquests/traders/common'),
-        ('plugins/ScriptedQuests/codes/{servername}', '../../../../server_config/data/scriptedquests/codes/{servername}'),
-        ('plugins/ScriptedQuests/codes/common', '../../../../server_config/data/scriptedquests/codes/common'),
-        ('plugins/ScriptedQuests/interactables/{servername}', '../../../../server_config/data/scriptedquests/interactables/{servername}'),
-        ('plugins/ScriptedQuests/interactables/common', '../../../../server_config/data/scriptedquests/interactables/common'),
-        ('plugins/ScriptedQuests/zone_namespaces/{servername}', '../../../../server_config/data/scriptedquests/zone_namespaces/{servername}'),
-        ('plugins/ScriptedQuests/zone_namespaces/common', '../../../../server_config/data/scriptedquests/zone_namespaces/common'),
-        ('plugins/ScriptedQuests/zone_properties/{servername}', '../../../../server_config/data/scriptedquests/zone_properties/{servername}'),
-        ('plugins/ScriptedQuests/zone_properties/common', '../../../../server_config/data/scriptedquests/zone_properties/common'),
-        ('plugins/ScriptedQuests/zone_property_groups/{servername}', '../../../../server_config/data/scriptedquests/zone_property_groups/{servername}'),
-        ('plugins/ScriptedQuests/zone_property_groups/common', '../../../../server_config/data/scriptedquests/zone_property_groups/common'),
+        ('plugins/ScriptedQuests/compass/1_{servername}', '../../../../server_config/data/scriptedquests/compass/{servername}'),
+        ('plugins/ScriptedQuests/compass/0_common', '../../../../server_config/data/scriptedquests/compass/common'),
+        ('plugins/ScriptedQuests/clickables/1_{servername}', '../../../../server_config/data/scriptedquests/clickables/{servername}'),
+        ('plugins/ScriptedQuests/clickables/0_common', '../../../../server_config/data/scriptedquests/clickables/common'),
+        ('plugins/ScriptedQuests/death/1_{servername}', '../../../../server_config/data/scriptedquests/death/{servername}'),
+        ('plugins/ScriptedQuests/death/0_common', '../../../../server_config/data/scriptedquests/death/common'),
+        ('plugins/ScriptedQuests/login/1_{servername}', '../../../../server_config/data/scriptedquests/login/{servername}'),
+        ('plugins/ScriptedQuests/login/0_common', '../../../../server_config/data/scriptedquests/login/common'),
+        ('plugins/ScriptedQuests/npcs/1_{servername}', '../../../../server_config/data/scriptedquests/npcs/{servername}'),
+        ('plugins/ScriptedQuests/npcs/0_common', '../../../../server_config/data/scriptedquests/npcs/common'),
+        ('plugins/ScriptedQuests/races/1_{servername}', '../../../../server_config/data/scriptedquests/races/{servername}'),
+        ('plugins/ScriptedQuests/races/0_common', '../../../../server_config/data/scriptedquests/races/common'),
+        ('plugins/ScriptedQuests/leaderboards/1_{servername}', '../../../../server_config/data/scriptedquests/leaderboards/{servername}'),
+        ('plugins/ScriptedQuests/leaderboards/0_common', '../../../../server_config/data/scriptedquests/leaderboards/common'),
+        ('plugins/ScriptedQuests/growables/1_{servername}', '../../../../server_config/data/scriptedquests/growables/{servername}'),
+        ('plugins/ScriptedQuests/growables/0_common', '../../../../server_config/data/scriptedquests/growables/common'),
+        ('plugins/ScriptedQuests/guis/1_{servername}', '../../../../server_config/data/scriptedquests/guis/{servername}'),
+        ('plugins/ScriptedQuests/guis/0_common', '../../../../server_config/data/scriptedquests/guis/common'),
+        ('plugins/ScriptedQuests/traders/1_{servername}', '../../../../server_config/data/scriptedquests/traders/{servername}'),
+        ('plugins/ScriptedQuests/traders/0_common', '../../../../server_config/data/scriptedquests/traders/common'),
+        ('plugins/ScriptedQuests/codes/1_{servername}', '../../../../server_config/data/scriptedquests/codes/{servername}'),
+        ('plugins/ScriptedQuests/codes/0_common', '../../../../server_config/data/scriptedquests/codes/common'),
+        ('plugins/ScriptedQuests/interactables/1_{servername}', '../../../../server_config/data/scriptedquests/interactables/{servername}'),
+        ('plugins/ScriptedQuests/interactables/0_common', '../../../../server_config/data/scriptedquests/interactables/common'),
+        ('plugins/ScriptedQuests/zone_namespaces/1_{servername}', '../../../../server_config/data/scriptedquests/zone_namespaces/{servername}'),
+        ('plugins/ScriptedQuests/zone_namespaces/0_common', '../../../../server_config/data/scriptedquests/zone_namespaces/common'),
+        ('plugins/ScriptedQuests/zone_properties/1_{servername}', '../../../../server_config/data/scriptedquests/zone_properties/{servername}'),
+        ('plugins/ScriptedQuests/zone_properties/0_common', '../../../../server_config/data/scriptedquests/zone_properties/common'),
+        ('plugins/ScriptedQuests/zone_property_groups/1_{servername}', '../../../../server_config/data/scriptedquests/zone_property_groups/{servername}'),
+        ('plugins/ScriptedQuests/zone_property_groups/0_common', '../../../../server_config/data/scriptedquests/zone_property_groups/common'),
         ('plugins/MonumentaStructureManagement.jar', '../../server_config/plugins/MonumentaStructureManagement.jar'),
         ('plugins/MonumentaStructureManagement/structures', '../../../server_config/data/structures'),
         ('plugins/MonumentaStructureManagement/config.yml', '../../../server_config/data/plugins/{servername}/MonumentaStructureManagement/config.yml'),
@@ -496,12 +474,6 @@ if __name__ == '__main__':
     metatools = [
         ('plugins/MetaEdits.jar', '../../server_config/plugins/MetaEdits.jar'),
         ('plugins/MetaBrushes.jar', '../../server_config/plugins/MetaBrushes.jar'),
-    ]
-
-    # Analytics plugin - only for the play server!
-    plan = [
-        ('plugins/Plan.jar', '../../server_config/plugins/Plan.jar'),
-        ('plugins/Plan', '../../server_config/data/plugins/{servername}/Plan'),
     ]
 
     gobrush = [
@@ -632,8 +604,8 @@ if __name__ == '__main__':
                 ('spigot.yml', 'tab-complete', '  tab-complete: 0'),
                 ('server.properties', 'difficulty', 'difficulty=peaceful'),
                 ('server.properties', 'gamemode', 'gamemode=creative'),
+                ('plugins/MonumentaRedisSync/config.yml', 'content_arguments_restricted:', 'content_arguments_restricted: true'),
                 ('plugins/MonumentaNetworkRelay/config.yml', 'broadcast-command-sending-enabled', 'broadcast-command-sending-enabled: false'),
-                ('plugins/FastAsyncWorldEdit/config-legacy.yml', "wand-item:", "wand-item: minecraft:diamond_axe"),
                 ('plugins/FastAsyncWorldEdit/worldedit-config.yml', "wand-item:", "wand-item: minecraft:diamond_axe"),
             ],
             'linked':server_config_min + luckperms_standalone + monumenta + worldedit + speedchanger + voxelsniper + dynmap + coreprotect + gobrush + vanish + [
@@ -749,6 +721,7 @@ if __name__ == '__main__':
         'blue': 10,
         'brown': 11,
         'build': 10,
+        'fortune': 10,
         'corridors': 10,
         'cyan': 10,
         'depths': 10,
@@ -775,12 +748,10 @@ if __name__ == '__main__':
         'pink': 10,
         'playerplots': 10,
         'plots': 10,
-        'portal': 10,
         'purgatory': 4,
         'purple': 10,
         'reverie': 10,
         'ring': 10,
-        'ruin': 10,
         'rush': 10,
         'skt': 10,
         'shiftingcity': 15,
@@ -817,6 +788,7 @@ if __name__ == '__main__':
         'blue': 8,
         'brown': 10,
         'build': 8,
+        'fortune': 8,
         'corridors': 8,
         'cyan': 8,
         'depths': 5,
@@ -843,12 +815,10 @@ if __name__ == '__main__':
         'pink': 8,
         'playerplots': 6,
         'plots': 6,
-        'portal': 8,
         'purgatory': 4,
         'purple': 10,
         'reverie': 10,
         'ring': 8,
-        'ruin': 8,
         'rush': 5,
         'skt': 8,
         'shiftingcity': 15,
@@ -912,12 +882,7 @@ if __name__ == '__main__':
         for key, shard_config in config.items():
             if "purgatory" not in key:
                 if "velocity" in key:
-                    shard_config['linked'] += proxy_plan + proxy_vanish + proxy_litebans
-                    continue
-                if "build" in key:
-                    shard_config['linked'] += plan
-                else:
-                    shard_config['linked'] += plan
+                    shard_config['linked'] += proxy_vanish + proxy_litebans
 
 
     original_wd = Path('.').resolve()

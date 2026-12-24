@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import traceback
 import copy
+import shutil
 
 from lib_py3.item_replacement_manager import ItemReplacementManager
 from lib_py3.loot_table_manager import LootTableManager
@@ -20,13 +21,13 @@ from minecraft.region import BaseRegion
 from minecraft.util.iter_util import process_in_parallel
 
 def usage():
-    sys.exit("Usage: {} <--last_week_dir dir> <--build_template_dir dir> <--output_dir dir> [--redis_host host] [--num-threads #] <server1> [server2] [...]".format(sys.argv[0]))
+    sys.exit("Usage: {} <--last_week_dir dir> <--build_template_dir dir> <--output_dir dir> [--redis_host host] [--num-threads #] [--save-all-chunks] <server1> [server2] [...]".format(sys.argv[0]))
 
 def get_dungeon_config(name, objective):
     return {
         "server":f"{name}",
         "copy_base_from":"build",
-        "move_previous_paths":[f"Project_Epic-{name}/stats", f"Project_Epic-{name}/data/scoreboard.dat", "plugins/CoreProtect"],
+        "move_previous_paths":[f"Project_Epic-{name}/data/scoreboard.dat", "plugins/CoreProtect"],
         "datapacks":datapacks_dungeon + [f'file/{name}'],
         "replace_items_globally": True,
         "preserve_instances":{
@@ -38,13 +39,14 @@ def get_non_preserved_dungeon_config(name):
     return {
         "server":f"{name}",
         "copy_base_from":"build",
-        "move_previous_paths":[f"Project_Epic-{name}/stats", f"Project_Epic-{name}/data/scoreboard.dat", "plugins/CoreProtect"],
+        "move_previous_paths":[f"Project_Epic-{name}/data/scoreboard.dat", "plugins/CoreProtect"],
         "datapacks":datapacks_dungeon + [f'file/{name}'],
     }
 
-def process_init(mgr):
-    global item_replace_manager
+def process_init(mgr, save_all=False):
+    global item_replace_manager, save_all_chunks
     item_replace_manager = mgr
+    save_all_chunks = save_all
 
 # Nothing actually to do here - just return the dict
 def _create_region_lambda(region_config):
@@ -68,10 +70,20 @@ def process_region(region_config):
         eprint(traceback.format_exc())
 
     num_replacements = 0
-    for chunk in region.iter_chunks(autosave=True, on_exception=on_chunk_exception):
+    for chunk in region.iter_chunks(on_exception=on_chunk_exception):
+        chunk_replacements = 0
         for item in chunk.recursive_iter_items():
             if item_replace_manager.replace_item(item, debug_path=item.get_path_str()):
-                num_replacements += 1
+                chunk_replacements += 1
+
+        # Most chunks have nothing to replace, and writing them back is most of the time this takes. --save-all-chunks
+        # writes every chunk anyway, so the result can be compared with a normal run to find changes that weren't reported
+        if chunk_replacements > 0 or save_all_chunks:
+            try:
+                region.save_chunk(chunk)
+            except Exception as ex:
+                on_chunk_exception(ex)
+        num_replacements += chunk_replacements
 
     return num_replacements
 
@@ -89,7 +101,7 @@ if __name__ == '__main__':
     datapacks_dungeon = datapacks_base + ['file/dungeon']
 
     try:
-        opts, args = getopt.getopt(sys.argv[1:], "j:", ["last_week_dir=", "build_template_dir=", "output_dir=", "redis_host=", "num-threads="])
+        opts, args = getopt.getopt(sys.argv[1:], "j:", ["last_week_dir=", "build_template_dir=", "output_dir=", "redis_host=", "num-threads=", "save-all-chunks"])
     except getopt.GetoptError as err:
         eprint(str(err))
         usage()
@@ -99,6 +111,7 @@ if __name__ == '__main__':
     output_dir = None
     num_threads = 4
     redis_host = 'redis'
+    save_all_chunks = False
 
     for o, a in opts:
         if o in ("--last_week_dir",):
@@ -117,6 +130,8 @@ if __name__ == '__main__':
             redis_host = a
         elif o in ("-j", "--num-threads"):
             num_threads = int(a)
+        elif o in ("--save-all-chunks",):
+            save_all_chunks = True
         else:
             eprint("Unknown argument: {}".format(o))
             usage()
@@ -135,7 +150,7 @@ if __name__ == '__main__':
         "server":"plots",
         "move_base_from":"previous",
         "datapacks":datapacks_base + ['file/plots'],
-        "move_previous_paths":["Project_Epic-plots/stats", "Project_Epic-plots/data/scoreboard.dat", "plugins/CoreProtect", "plugins/MonumentaWarps"],
+        "move_previous_paths":["Project_Epic-plots/data/scoreboard.dat", "plugins/CoreProtect", "plugins/MonumentaWarps"],
         "replace_items_globally": True,
     }
 
@@ -143,7 +158,7 @@ if __name__ == '__main__':
         "server":"playerplots",
         "move_base_from":"previous",
         "datapacks":datapacks_base + ['file/playerplots'],
-        "move_previous_paths":["Project_Epic-playerplots/stats", "Project_Epic-playerplots/data/scoreboard.dat", "plugins/CoreProtect", "plugins/MonumentaWarps"],
+        "move_previous_paths":["Project_Epic-playerplots/data/scoreboard.dat", "plugins/CoreProtect", "plugins/MonumentaWarps"],
         "replace_items_globally": True,
     }
 
@@ -151,7 +166,7 @@ if __name__ == '__main__':
         "server":"guildplots",
         "move_base_from":"previous",
         "datapacks":datapacks_base + ['file/guildplots'],
-        "move_previous_paths":["Project_Epic-guildplots/stats", "Project_Epic-guildplots/data/scoreboard.dat", "plugins/CoreProtect", "plugins/MonumentaWarps"],
+        "move_previous_paths":["Project_Epic-guildplots/data/scoreboard.dat", "plugins/CoreProtect", "plugins/MonumentaWarps"],
         "replace_items_globally": True,
     }
 
@@ -164,21 +179,21 @@ if __name__ == '__main__':
     valley = {
         "server":"valley",
         "copy_base_from":"build",
-        "move_previous_paths":["Project_Epic-valley/stats", "Project_Epic-valley/data/scoreboard.dat"],
+        "move_previous_paths":["Project_Epic-valley/data/scoreboard.dat"],
         "datapacks":datapacks_base + ['file/valley'],
     }
 
     isles = {
         "server":"isles",
         "copy_base_from":"build",
-        "move_previous_paths":["Project_Epic-isles/stats", "Project_Epic-isles/data/scoreboard.dat"],
+        "move_previous_paths":["Project_Epic-isles/data/scoreboard.dat"],
         "datapacks":datapacks_base + ['file/isles'],
     }
 
     ring = {
         "server":"ring",
         "copy_base_from":"build",
-        "move_previous_paths":["Project_Epic-ring/stats", "Project_Epic-ring/data/scoreboard.dat"],
+        "move_previous_paths":["Project_Epic-ring/data/scoreboard.dat"],
         "datapacks":datapacks_base + ['file/ring'],
     }
 
@@ -189,33 +204,32 @@ if __name__ == '__main__':
         "valley": valley,
         "isles": isles,
         "ring": ring,
-        "white": get_dungeon_config("white", "D1Access"),
-        "orange": get_dungeon_config("orange", "D2Access"),
-        "magenta": get_dungeon_config("magenta", "D3Access"),
-        "lightblue": get_dungeon_config("lightblue", "D4Access"),
-        "yellow": get_dungeon_config("yellow", "D5Access"),
-        "lime": get_dungeon_config("lime", "D6Access"),
-        "pink": get_dungeon_config("pink", "D7Access"),
-        "gray": get_dungeon_config("gray", "D8Access"),
-        "lightgray": get_dungeon_config("lightgray", "D9Access"),
-        "cyan": get_dungeon_config("cyan", "D10Access"),
-        "purple": get_dungeon_config("purple", "D11Access"),
-        "blue": get_dungeon_config("blue", "D12Access"),
-        "brown": get_dungeon_config("brown", "D13Access"),
-        "willows": get_dungeon_config("willows", "DB1Access"),
-        "reverie": get_dungeon_config("reverie", "DCAccess"),
-        "labs": get_dungeon_config("labs", "D0Access"),
-        "teal": get_dungeon_config("teal", "DTLAccess"),
-        "forum": get_dungeon_config("forum", "DFFAccess"),
-        "shiftingcity": get_dungeon_config("shiftingcity", "DRL2Access"),
-        "skt": get_dungeon_config("skt", "DSKTAccess"),
-        "indigo": get_dungeon_config("indigo", "DIAccess"),
+        "white": get_dungeon_config("white", "InstanceWhite"),
+        "orange": get_dungeon_config("orange", "InstanceOrange"),
+        "magenta": get_dungeon_config("magenta", "InstanceMagenta"),
+        "lightblue": get_dungeon_config("lightblue", "InstanceLightBlue"),
+        "yellow": get_dungeon_config("yellow", "InstanceYellow"),
+        "lime": get_dungeon_config("lime", "InstanceLime"),
+        "pink": get_dungeon_config("pink", "InstancePink"),
+        "gray": get_dungeon_config("gray", "InstanceGray"),
+        "lightgray": get_dungeon_config("lightgray", "InstanceLightGray"),
+        "cyan": get_dungeon_config("cyan", "InstanceCyan"),
+        "purple": get_dungeon_config("purple", "InstancePurple"),
+        "blue": get_dungeon_config("blue", "InstanceBlue"),
+        "brown": get_dungeon_config("brown", "InstanceBrown"),
+        "willows": get_dungeon_config("willows", "InstanceWillows"),
+        "reverie": get_dungeon_config("reverie", "InstanceReverie"),
+        "labs": get_dungeon_config("labs", "InstanceLabs"),
+        "teal": get_dungeon_config("teal", "InstanceTeal"),
+        "forum": get_dungeon_config("forum", "InstanceForum"),
+        "shiftingcity": get_dungeon_config("shiftingcity", "InstanceShifting"),
+        "skt": get_dungeon_config("skt", "InstanceSKT"),
+        "indigo": get_dungeon_config("indigo", "InstanceIndigo"),
+        "fortune": get_dungeon_config("fortune", "InstanceFortune"),
 
 
-        "hexfall": get_dungeon_config("hexfall", "DHFAccess"),
+        "hexfall": get_dungeon_config("hexfall", "InstanceHexfall"),
         "gallery": get_non_preserved_dungeon_config("gallery"),
-        "portal": get_non_preserved_dungeon_config("portal"),
-        "ruin": get_non_preserved_dungeon_config("ruin"),
         "corridors": get_non_preserved_dungeon_config("corridors"),
         "rush": get_non_preserved_dungeon_config("rush"),
         "depths": get_non_preserved_dungeon_config("depths"),
@@ -345,6 +359,12 @@ if __name__ == '__main__':
                 else:
                     print(f"WARNING: Unable to preserve {world_name} - previous world folder does not exist")
 
+        # Player stats are in redis, not in the world (copied from build with the base)
+        for world_path in World.enumerate_worlds(output_path):
+            if (world_path / "stats").is_dir():
+                print(f"  {server} - Removing {world_path / 'stats'}")
+                shutil.rmtree(world_path / "stats")
+
         # Move any overworld subfolders that need to be preserved
         if "move_previous_paths" in config:
             print(f"  {server} - Moving previous paths from {config['previous_path']}/[{','.join(config['move_previous_paths'])}] to {config['output_path']}")
@@ -425,7 +445,7 @@ if __name__ == '__main__':
     for region_config in regions:
         parallel_args.append((_create_region_lambda, (region_config,), None, None, process_region, err_func, ()))
 
-    generator = process_in_parallel(parallel_args, num_processes=num_threads, initializer=process_init, initargs=(item_replace_manager, ))
+    generator = process_in_parallel(parallel_args, num_processes=num_threads, initializer=process_init, initargs=(item_replace_manager, save_all_chunks))
     num_global_replacements = 0
     for x in generator:
         num_global_replacements += x

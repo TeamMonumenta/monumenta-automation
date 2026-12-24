@@ -12,7 +12,7 @@ fn increment_player_start_dates(
     amount: i32,
     history: &str,
 ) -> anyhow::Result<()> {
-    player.load_redis_scores(domain, con)?;
+    player.load_redis(domain, con)?;
     if let Some(scores) = &mut player.scores {
         for (objective, value) in scores.iter_mut() {
             if !(*objective).contains("StartDate") {
@@ -59,10 +59,17 @@ fn main() -> anyhow::Result<()> {
     let mut con: redis::Connection = client.get_connection()?;
 
     println!("Incrementing player start dates by {}", amount);
-    for (uuid, player) in Player::get_redis_players(&domain, &mut con)?.iter_mut() {
-        if let Err(err) = increment_player_start_dates(&mut con, &domain, player, amount, &history) {
+    let mut failed: usize = 0;
+    for uuid in Player::scan_redis_uuids(&domain, &client)? {
+        let uuid = uuid?;
+        let mut player = Player::new(uuid);
+        if let Err(err) = increment_player_start_dates(&mut con, &domain, &mut player, amount, &history) {
             warn!("Player {} failed - their StartDate scores will not be updated: {}", uuid, err);
+            failed += 1;
         }
+    }
+    if failed > 0 {
+        eprintln!("{} players failed", failed);
     }
 
     Ok(())

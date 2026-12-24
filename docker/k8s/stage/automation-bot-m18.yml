@@ -48,6 +48,7 @@ spec:
       labels:
         app: automation-bot-m18
     spec:
+      priorityClassName: monumenta-stage
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -103,6 +104,8 @@ spec:
         volumeMounts:
         - name: nfs-data
           mountPath: /home/epic/stage/m18
+          # So that ZFS snapshots, which the host mounts under .zfs/snapshot when they're first read, show up in here too
+          mountPropagation: HostToContainer
         - name: nfs-redis
           mountPath: /home/epic/stage/redis
           # XXX NOTE

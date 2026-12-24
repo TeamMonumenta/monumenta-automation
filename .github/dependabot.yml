@@ -1,0 +1,51 @@
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directories:
+      - "/docker"
+      - "/discord_bots/task_bot"
+      - "/discord_bots/voting_bot"
+    schedule:
+      interval: "weekly"
+    groups:
+      python-packages:
+        patterns: ["*"]
+    ignore:
+      # 1.5.0 breaks under pypy 8, see docker/automation-bot-requirements.txt
+      - dependency-name: "pika"
+        versions: [">=1.5.0"]
+      # 4.1 and later break quarry
+      - dependency-name: "bitstring"
+        versions: [">=4.1.0"]
+
+  - package-ecosystem: "docker"
+    directories:
+      - "/docker"
+      - "/discord_bots/task_bot"
+      - "/discord_bots/voting_bot"
+    schedule:
+      interval: "weekly"
+    groups:
+      base-images:
+        patterns: ["*"]
+    ignore:
+      # Stay on pypy 7.3. Dependabot reads the tag 3.11-7.3.23 as version 3.11.7.3.23,
+      # so this matches 3.11-8.x and any later Python version.
+      - dependency-name: "pypy"
+        versions: [">=3.11.8"]
+      # Java and Ubuntu major versions are changed on purpose, by editing the Dockerfile
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "ubuntu"
+        update-types: ["version-update:semver-major"]
+      # redis-cli should match the Redis server version prod runs
+      - dependency-name: "redis"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions:
+        patterns: ["*"]

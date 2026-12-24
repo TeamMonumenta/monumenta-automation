@@ -10,10 +10,77 @@ use rayon::prelude::*;
 use simplelog::*;
 use uuid::Uuid;
 
+use monumenta::contentdata::ContentData;
+use monumenta::dungeon_command_mapping::{DungeonCommandMapping, INSTANCES};
 use monumenta::player::Player;
 
 fn usage() {
-    println!("Usage: weekly_update_players path/to/directory");
+    println!("Usage: weekly_update_player_scores path/to/directory");
+}
+
+fn update_instance(
+    mapping: &DungeonCommandMapping,
+    player: &mut Player,
+    days_since_epoch: i32,
+) {
+    let old_content: String = if let Some(content_data) = &player.contentdata {content_data.get_id()} else {"".to_string()};
+    let mut player_content: String = old_content.clone();
+
+    if !mapping.instance_name.is_empty() && let Some(scores) = &mut player.scores {
+        // misc content already filtered out by instance_name not being empty
+
+        if let (Some(start_objective), Some(max_days_plugin)) = (mapping.start_date_name, mapping.duration_days) {
+            // Persistent dungeon/content; remaining objectives optional
+            let mut do_reset_scores = false;
+            match scores.get(start_objective) {
+                Some(start) => {
+                    let max_days: i32 = max_days_plugin + 7;
+                    if *start != i32::MAX && days_since_epoch < *start {
+                        eprintln!(
+                            "Got dungeon {} start {} which is in the future! Current days since epoch: {}",
+                            start_objective, *start, days_since_epoch
+                        );
+                    } else if *start == 0 || *start == i32::MAX || days_since_epoch - *start >= max_days {
+                        do_reset_scores = true;
+                    };
+                },
+                None => {
+                    // No start date, treat the instance as expired
+                    do_reset_scores = true;
+                },
+            };
+            if do_reset_scores {
+                /* Reset all specified objectives on expiration */
+                scores.remove(start_objective);
+                scores.remove(mapping.instance_name);
+                if let Some(loot_room_name) = mapping.loot_room_name {scores.remove(loot_room_name);}
+                if let Some(last_visit_name) = mapping.last_visit_name {scores.remove(last_visit_name);}
+                if player_content == mapping.content_id {
+                    player_content = mapping.fallback_content.to_string();
+                }
+            }
+        } else {
+            // Overworld/quest/ephemeral content (misc already filtered out); reset every week
+            scores.remove(mapping.instance_name);
+            // LootRoom* objectives intentionally? not reset - strikes can use them to give loot when you exit I think?
+            // LastVisit scores not used by strikes/bosses/etc (afaik), but do get reset for overworld instance tracking
+            if let Some(last_visit_name) = mapping.last_visit_name {scores.remove(last_visit_name);}
+            // Also kick the player back to the fallback content when resetting this if needed
+            if player_content == mapping.content_id {
+                player_content = mapping.fallback_content.to_string();
+            }
+        }
+    } else if !mapping.instance_name.is_empty() && player_content == mapping.content_id {
+        // Player has no scores and should be moved to fallback content
+        player_content = mapping.fallback_content.to_string();
+    }
+
+    if old_content != player_content {
+        // Content needs to be updated
+        let mut content_data: ContentData = ContentData::new();
+        content_data.set_id(&player_content);
+        player.contentdata = Some(content_data);
+    }
 }
 
 fn update_instance_scores(
@@ -31,9 +98,9 @@ fn update_instance_scores(
             );
         } else if *start == i32::MAX || days_since_epoch - *start >= max_days {
             /* Reset all specified objectives on expiration */
-            scores.insert(start_objective.to_string(), 0);
+            scores.remove(start_objective);
             for additional_objective in additional_objectives_to_reset {
-                scores.insert(additional_objective.to_string(), 0);
+                scores.remove(*additional_objective);
             }
         }
     }
@@ -41,19 +108,17 @@ fn update_instance_scores(
 
 #[allow(non_snake_case)]
 fn fix_total_level(scores: &mut HashMap<String, i32>) {
+    let Quest03 = *scores.get("Quest03").unwrap_or(&0);
     let White = *scores.get("White").unwrap_or(&0);
-    let Orange = *scores.get("Orange").unwrap_or(&0);
     let Magenta = *scores.get("Magenta").unwrap_or(&0);
-    let LightBlue = *scores.get("LightBlue").unwrap_or(&0);
     let Yellow = *scores.get("Yellow").unwrap_or(&0);
     let Lime = *scores.get("Lime").unwrap_or(&0);
-    let Cyan = *scores.get("Cyan").unwrap_or(&0);
     let LightGray = *scores.get("LightGray").unwrap_or(&0);
-    let CorrectedLevel = 2
+    let Cyan = *scores.get("Cyan").unwrap_or(&0);
+    let CorrectedLevel = 3
+        + if Quest03 == 21 { 1 } else { 0 }
         + if White > 0 { 1 } else { 0 }
-        + if Orange > 0 { 1 } else { 0 }
         + if Magenta > 0 { 1 } else { 0 }
-        + if LightBlue > 0 { 1 } else { 0 }
         + if Yellow > 0 { 1 } else { 0 }
         + if Lime > 0 { 1 } else { 0 }
         + if Cyan > 0 { 1 } else { 0 }
@@ -63,50 +128,27 @@ fn fix_total_level(scores: &mut HashMap<String, i32>) {
 }
 
 fn update_player_scores(player: &mut Player, days_since_epoch: i32) {
-    if let Some(scores) = &mut player.scores {
-        /* Reset dungeon scores if their StartDate is more than old enough for them to expire */
-        update_instance_scores(scores, days_since_epoch, "D0StartDate", 28, &["D0Access", "D0Finished"]);
-        update_instance_scores(scores, days_since_epoch, "D1StartDate", 28, &["D1Access", "D1Finished"]);
-        update_instance_scores(scores, days_since_epoch, "D2StartDate", 28, &["D2Access", "D2Finished"]);
-        update_instance_scores(scores, days_since_epoch, "D3StartDate", 28, &["D3Access", "D3Finished"]);
-        update_instance_scores(scores, days_since_epoch, "D4StartDate", 28, &["D4Access", "D4Finished"]);
-        update_instance_scores(scores, days_since_epoch, "D5StartDate", 28, &["D5Access", "D5Finished"]);
-        update_instance_scores(scores, days_since_epoch, "D6StartDate", 28, &["D6Access", "D6Finished"]);
-        update_instance_scores(scores, days_since_epoch, "D7StartDate", 28, &["D7Access", "D7Finished"]);
-        update_instance_scores(scores, days_since_epoch, "D8StartDate", 28, &["D8Access", "D8Finished"]);
-        update_instance_scores(scores, days_since_epoch, "D9StartDate", 28, &["D9Access", "D9Finished"]);
-        update_instance_scores(scores, days_since_epoch, "D10StartDate", 28, &["D10Access", "D10Finished"]);
-        update_instance_scores(scores, days_since_epoch, "D11StartDate", 28, &["D11Access", "D11Finished"]);
-        update_instance_scores(scores, days_since_epoch, "D12StartDate", 28, &["D12Access", "D12Finished"]);
-        update_instance_scores(scores, days_since_epoch, "D13StartDate", 28, &["D13Access", "D13Finished"]);
-        update_instance_scores(scores, days_since_epoch, "DTLStartDate", 28, &["DTLAccess", "DTLFinished"]);
-        update_instance_scores(scores, days_since_epoch, "DMRStartDate", 28, &["DCAccess", "DCFinished"]);
-        update_instance_scores(scores, days_since_epoch, "DBWStartDate", 28, &["DB1Access", "DB1Finished"]);
-        update_instance_scores(scores, days_since_epoch, "DCSStartDate", 28, &["DRL2Access", "DRL2Finished"]);
-        update_instance_scores(scores, days_since_epoch, "DFFStartDate", 28, &["DFFAccess", "DFFFinished"]);
-        update_instance_scores(scores, days_since_epoch, "DHFStartDate", 28, &["DHFAccess", "DHFChests"]);
-        update_instance_scores(scores, days_since_epoch, "DSKTStartDate", 14, &["DSKTAccess", "DSKTChests"]);
-        update_instance_scores(scores, days_since_epoch, "DIStartDate", 28, &["DIAccess", "DIFinished"]);
+    /* Reset dungeon scores if their StartDate is more than old enough for them to expire */
+    for instance_mapping in INSTANCES {
+        update_instance(&instance_mapping, player, days_since_epoch);
+    }
 
+    if let Some(scores) = &mut player.scores {
         /* DelveDungeon score also resets as if it was a dungeon score */
         update_instance_scores(scores, days_since_epoch, "DelveStartDate", 28, &["DelveDungeon"]);
 
-        /* These scores are always reset to 0 */
-        scores.insert("DRAccess".to_string(), 0);
-        scores.insert("DRDAccess".to_string(), 0);
+        /* These scores are always removed */
         // Sanctum & Verdant
-        scores.insert("R1Access".to_string(), 0);
+        scores.remove("R1Access"); // we're getting rid of this score entirely
+        scores.remove("InstanceSanctum");
+        scores.remove("InstanceAzacor");
+        scores.remove("InstanceVerdant");
+        scores.remove("InstanceSnowSpirit");
+        scores.remove("InstanceKoal");
         // Remorse & Mist
-        scores.insert("R2Access".to_string(), 0);
-        scores.insert("DDAccess".to_string(), 0);
-        // Ring scores
-        scores.insert("DR3Access".to_string(), 0);
-        scores.insert("DGAccess".to_string(), 0);
-        scores.insert("DPSAccess".to_string(), 0);
-        scores.insert("DMASAccess".to_string(), 0);
-        scores.insert("GodsporeAccess".to_string(), 0);
-        scores.insert("AzacorAccess".to_string(), 0);
-        scores.insert("DCZAccess".to_string(), 0);
+        scores.remove("R2Access");
+        scores.remove("InstanceMist");
+        scores.remove("InstanceRemorse");
 
         fix_total_level(scores);
     }
@@ -125,7 +167,7 @@ fn main() -> anyhow::Result<()> {
 
     if args.len() != 2 {
         usage();
-        return Ok(());
+        bail!("Expected 1 argument, got {}", args.len() - 1);
     }
 
     args.remove(0);
@@ -161,12 +203,15 @@ fn main() -> anyhow::Result<()> {
     let start = Utc::now().time(); // START
     let days_since_epoch: i32 = (Utc::now() - Utc.timestamp_nanos(0)).num_days() as i32;
 
-    uuids.par_iter().for_each(|uuid| {
+    let mut without_content: Vec<Uuid> = uuids.par_iter().filter_map(|uuid| {
         let mut player = Player::new(*uuid);
         player.load_dir(basedirpath).unwrap();
 
         player.update_history("Weekly update");
         update_player_scores(&mut player, days_since_epoch);
+
+        // Collect players with no content to warn about them
+        let has_content = player.contentdata.as_ref().is_some_and(|content_data| !content_data.get_id().is_empty());
 
         /* Remove all the per-shard data */
         if let Some(sharddata) = &mut player.sharddata {
@@ -203,10 +248,19 @@ fn main() -> anyhow::Result<()> {
         */
 
         player.save_dir(basedirpath).unwrap();
-    });
+        if has_content { None } else { Some(*uuid) }
+    }).collect();
 
     let end = Utc::now().time(); // STOP
     println!("Updated {} players in {} milliseconds", uuids.len(), (end - start).num_milliseconds());
+
+    if !without_content.is_empty() {
+        without_content.sort();
+        eprintln!("{} players have no content set:", without_content.len());
+        for uuid in without_content {
+            eprintln!("  {}", uuid);
+        }
+    }
 
     Ok(())
 }

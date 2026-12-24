@@ -31,7 +31,7 @@ channels:
     # monumenta-bot (dev discord)
     - 420045459177078795
 
-cpu_count: 4
+cpu_count: 12
 
 # build-status (dev discord)
 status_channel: 1201184258279079967
@@ -51,7 +51,6 @@ shards:
     ring: /home/epic/project_epic/ring/
     dungeon: /home/epic/project_epic/dungeon/
     event: /home/epic/project_epic/event/
-    test: /home/epic/project_epic/test/
     velocity-18: /home/epic/project_epic/velocity-18/
 
 heartbeat_free_shards:
@@ -85,6 +84,8 @@ commands:
     - player account transfer
     - player find
     - player rollback
+    - player content
+    - player content transfer
     - player shard
     - player shard transfer
     - player transfer
@@ -166,8 +167,10 @@ permissions:
             - "+player account transfer"
             - "+player find"
             - "+player rollback"
-            - "+player shard transfer"
+            - "+player content"
+            - "+player content transfer"
             - "+player shard"
+            - "+player shard transfer"
             - "+player transfer"
             - "+player wipe"
             - "+prepare stage bundle"

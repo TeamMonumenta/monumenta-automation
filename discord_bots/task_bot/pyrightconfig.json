@@ -1,0 +1,9 @@
+{
+  "pythonVersion": "3.12",
+  "venvPath": ".",
+  "venv": ".venv",
+  "typeCheckingMode": "strict",
+  "include": ["taskbot", "main.py", "cli", "plugin/integration-test/api_server.py"],
+  "reportUnusedFunction": "none",
+  "reportMissingTypeStubs": "none"
+}

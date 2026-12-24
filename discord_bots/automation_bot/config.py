@@ -44,6 +44,9 @@ class Config():
         with open(self.CONFIG_PATH, 'r') as ymlfile:
             bot_config = yaml.load(ymlfile, Loader=yaml.FullLoader)
 
+        # The auth file can replace top-level values of the config, for a copy of a bot running somewhere else
+        bot_config.update(bot_auth.get("config_overrides", {}))
+
         logging.info("\nBot Configuration: %s\n", pformat(bot_config))
 
         self.PREFIX = bot_config["prefix"]
@@ -58,6 +61,7 @@ class Config():
         self.CHANNELS = bot_config["channels"]
         self.NO_READY_MESSAGE_CHANNELS = bot_config.get("no_ready_message_channels", [])
         self.STATUS_CHANNEL = bot_config.get("status_channel", None)
+        self.EVENT_ALERTS_CHANNEL = bot_config.get("event_alerts", None)
         self.SERVER_DIR = bot_config["server_dir"]
         self.SHARDS = bot_config["shards"]
         self.HEARTBEAT_FREE_SHARDS = set(bot_config.get("heartbeat_free_shards", []))

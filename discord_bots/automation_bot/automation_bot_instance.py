@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 
 import asyncio
+import contextlib
+from email.utils import parsedate_to_datetime
 import json
 import logging
 import math
@@ -17,7 +19,9 @@ from pathlib import Path
 from pprint import pformat
 from urllib.parse import urlparse
 
+import aiohttp
 import discord
+import feedparser
 import git
 import redis
 import yaml
@@ -38,13 +42,20 @@ from lib_py3.lockout import LockoutAPI
 from lib_py3.raffle import vote_raffle
 from lib_py3.lib_k8s import KubernetesManager
 from lib_py3.lib_sockets import SocketManager
+from lib_py3.shard_status import ShardStatusTracker
 from lib_py3.redis_scoreboard import RedisRBoard
 from minecraft.world import World
 
 from config import Config
-from automation_bot_lib import datestr, escape_triple_backtick, split_string
+from automation_bot_lib import CommandArgumentError, CommandArgumentParser, comma_separated_ints, datestr, escape_triple_backtick, split_string
 
 config = Config()
+
+# The data repo contains plenty of files with CRLF line endings, and 'git add' warns about
+# every single one of them ("CRLF will be replaced by LF the next time Git touches it").
+# core.safecrlf=false only silences those warnings - it doesn't change how git stores files,
+# and any other warnings/errors from git are still displayed.
+GIT_ADD_ALL = 'git -c core.safecrlf=false add .'
 
 class Listening():
     """Class to keep track of whether a bot is listening to a user or not"""
@@ -99,6 +110,9 @@ class AutomationBotInstance(commands.Cog):
         # For raffle reactions
         self._rreact = rreact
 
+        # Tasks started by delete_in_background(), kept so they aren't garbage collected while running
+        self._background_deletes = set()
+
         self._always_listening_commands = [
             "list bots",
             "select",
@@ -137,6 +151,8 @@ class AutomationBotInstance(commands.Cog):
             "market ban": self.action_market_ban,
             "player find": self.action_player_find,
             "player rollback": self.action_player_rollback,
+            "player content": self.action_player_content,
+            "player content transfer": self.action_player_content,
             "player shard": self.action_player_shard,
             "player shard transfer": self.action_player_shard,
             "player account transfer": self.action_player_account_transfer,
@@ -180,36 +196,35 @@ class AutomationBotInstance(commands.Cog):
         self._all_commands = set(self._commands.keys())
 
         self._dungeons = {
-            "blue": "D12Access",
-            "brown": "D13Access",
-            "corridors": "DRAccess",
-            "cyan": "D10Access",
-            "depths": "DDAccess",
-            "forum": "DFFAccess",
-            "gallery": "DGAccess",
-            "gray": "D8Access",
-            "hexfall": "DHFAccess",
-            "indigo": "DIAccess",
-            "labs": "D0Access",
-            "lightblue": "D4Access",
-            "lightgray": "D9Access",
-            "lime": "D6Access",
-            "magenta": "D3Access",
-            "orange": "D2Access",
-            "pink": "D7Access",
-            "portal": "DPSAccess",
-            "purple": "D11Access",
-            "reverie": "DCAccess",
-            "rush": "DRDAccess",
-            "ruin": "DMASAccess",
-            "shiftingcity": "DRL2Access",
-            "skt": "DSKTAccess",
-            "teal": "DTLAccess",
-            "tutorial": "DTAccess",
-            "white": "D1Access",
-            "willows": "DB1Access",
-            "yellow": "D5Access",
-            "zenith": "DCZAccess",
+            "blue": "InstanceBlue",
+            "brown": "InstanceBrown",
+            "corridors": "InstanceCorridors",
+            "cyan": "InstanceCyan",
+            "depths": "InstanceDepths",
+            "forum": "InstanceForum",
+            "fortune": "InstanceFortune",
+            "gallery": "InstanceGallery",
+            "gray": "InstanceGray",
+            "hexfall": "InstanceHexfall",
+            "indigo": "InstanceIndigo",
+            "labs": "InstanceLabs",
+            "lightblue": "InstanceLightBlue",
+            "lightgray": "InstanceLightGray",
+            "lime": "InstanceLime",
+            "magenta": "InstanceMagenta",
+            "orange": "InstanceOrange",
+            "pink": "InstancePink",
+            "purple": "InstancePurple",
+            "reverie": "InstanceReverie",
+            "rush": "InstanceRush",
+            "shiftingcity": "InstanceShifting",
+            "skt": "InstanceSKT",
+            "teal": "InstanceTeal",
+            "tutorial": "InstanceTutorial",
+            "white": "InstanceWhite",
+            "willows": "InstanceWillows",
+            "yellow": "InstanceYellow",
+            "zenith": "InstanceZenith",
         }
 
         self._status_messages = {
@@ -228,6 +243,9 @@ class AutomationBotInstance(commands.Cog):
         if config.ZFS_SNAPSHOT_MANAGER_CONFIG is not None:
             self._zfs_snapshot_manager = ZFSSnapshotManager(config.ZFS_SNAPSHOT_MANAGER_CONFIG["host"], config.ZFS_SNAPSHOT_MANAGER_CONFIG["port"])
 
+        # Reference to the post update backup task, kept so it isn't garbage collected while running
+        self._post_update_backup_task = None
+
         try:
             self._name = config.NAME
             self._shards = config.SHARDS
@@ -243,6 +261,14 @@ class AutomationBotInstance(commands.Cog):
                     logging.info("Found status channel: %s", config.STATUS_CHANNEL)
                 except Exception:
                     logging.error("Cannot connect to status channel: %s", config.STATUS_CHANNEL)
+
+            self._event_alerts_channel = None
+            if config.EVENT_ALERTS_CHANNEL:
+                try:
+                    self._event_alerts_channel = self._bot.get_channel(config.EVENT_ALERTS_CHANNEL)
+                    logging.info("Found event alerts channel: %s", config.EVENT_ALERTS_CHANNEL)
+                except Exception:
+                    logging.error("Cannot connect to event alerts channel: %s", config.EVENT_ALERTS_CHANNEL)
 
             self._socket = None
             if config.RABBITMQ:
@@ -297,6 +323,10 @@ class AutomationBotInstance(commands.Cog):
                                 if message_channel == "Monumenta.Automation.MailAuditLog":
                                     send_message_to_channel(message["data"]["message"], self._mail_audit_channel)
 
+                            if self._mod_mail_audit_channel:
+                                if message_channel == "Monumenta.Automation.ModMailAuditLog":
+                                    send_message_to_channel(message["data"]["message"], self._mod_mail_audit_channel)
+
                             if self._market_audit_channel:
                                 if message_channel == "Monumenta.Automation.MarketAuditLog":
                                     send_message_to_channel(message["data"]["message"], self._market_audit_channel)
@@ -312,42 +342,50 @@ class AutomationBotInstance(commands.Cog):
                                     # Probably hard to fix though
                                     asyncio.run_coroutine_threadsafe(self.stage_data_request(self._stage_notify_channel, message["data"]), loop)
 
-                            if self._status_channel:
+                            if self._status_channel or self._event_alerts_channel:
                                 if message_channel == "monumenta.eventbroadcast.update":
                                     event_data = message.get("data", None)
                                     if event_data is None:
                                         return
 
                                     event_shard = event_data.get("shard", None)
-                                    event_name = event_data.get("eventName", None)
+                                    event_id = event_data.get("eventName", None)
                                     event_time_left = event_data.get("timeLeft", None)
 
                                     if not all([
                                             isinstance(event_shard, str),
-                                            isinstance(event_name, str),
+                                            isinstance(event_id, str),
                                             isinstance(event_time_left, int),
                                     ]):
                                         return
 
-                                    event_map = self._gameplay_events.get(event_name, {})
-                                    self._gameplay_events[event_name] = event_map
+                                    event_map = self._gameplay_events.get(event_id, None)
+                                    if event_map is None:
+                                        event_map = {}
+                                        self._gameplay_events[event_id] = event_map
 
                                     if event_time_left < 0:
                                         if event_shard in event_map:
                                             del event_map[event_shard]
                                         if len(event_map) == 0:
-                                            del self._gameplay_events[event_name]
+                                            del self._gameplay_events[event_id]
                                         return
 
                                     now = datetime.utcnow()
-                                    gameplay_event = event_map.get("event_shard", {
-                                        "shard": event_shard,
-                                        "event_name": event_name,
-                                    })
-                                    event_map[event_shard] = gameplay_event
+                                    gameplay_event = event_map.get(event_shard, None)
+                                    is_new_event = False
+                                    if gameplay_event is None:
+                                        is_new_event = True
+                                        gameplay_event = {
+                                            "shard": event_shard,
+                                            "event_id": event_id,
+                                        }
+                                        event_map[event_shard] = gameplay_event
                                     gameplay_event["last_update"] = now
                                     if event_time_left > 0:
                                         gameplay_event["ETA"] = now + timedelta(seconds=event_time_left)
+                                        if is_new_event:
+                                            asyncio.run_coroutine_threadsafe(self.handle_new_event(gameplay_event), loop)
                                     else:
                                         gameplay_event.pop("ETA", False)
                         except Exception:
@@ -360,7 +398,7 @@ class AutomationBotInstance(commands.Cog):
                             logger.warning(traceback.format_exc())
 
                     log_level = conf.get("log_level", 20)
-                    self._socket = SocketManager(conf["host"], conf["name"], durable=conf["durable"], callback=(socket_callback if conf["process_messages"] else None), log_level=log_level, track_heartbeats=(conf.get("track_heartbeats", False)))
+                    self._socket = SocketManager(conf["host"], conf["name"], durable=conf["durable"], callback=(socket_callback if conf["process_messages"] else None), log_level=log_level, track_heartbeats=(conf.get("track_heartbeats", False)), track_remote_players=(conf.get("track_heartbeats", False)))
 
                     # Add commands that require the sockets here!
                     self._commands["broadcastcommand"] = self.action_broadcastcommand
@@ -416,6 +454,13 @@ class AutomationBotInstance(commands.Cog):
                             logging.info("Found mail audit channel: %s", conf["mail_audit_channel"])
                         except Exception:
                             logging.error("Cannot connect to mail audit channel: %s", conf["mail_audit_channel"])
+                    self._mod_mail_audit_channel = None
+                    if "mod_mail_audit_channel" in conf:
+                        try:
+                            self._mod_mail_audit_channel = self._bot.get_channel(conf["mod_mail_audit_channel"])
+                            logging.info("Found mod mail audit channel: %s", conf["mod_mail_audit_channel"])
+                        except Exception:
+                            logging.error("Cannot connect to mod mail audit channel: %s", conf["mod_mail_audit_channel"])
                     self._market_audit_channel = None
                     if "market_audit_channel" in conf:
                         try:
@@ -461,6 +506,7 @@ class AutomationBotInstance(commands.Cog):
             self._debug = False
             self._listening = Listening()
             self._k8s = KubernetesManager(config.K8S_NAMESPACE)
+            self._shard_status = ShardStatusTracker(self._k8s, self._persistence_path / 'shard_states', self._socket)
         except KeyError as e:
             sys.exit(f'Config missing key: {e}')
 
@@ -536,7 +582,7 @@ class AutomationBotInstance(commands.Cog):
                 except Exception:
                     return
 
-                self._bot.rlogger.warning("Failed to remove previous reaction in %s", channel.name)
+                self._bot.rlogger.warning("Failed to remove previous reaction in %s", channel.name if channel is not None else channel_id)
                 self._bot.rlogger.warning(traceback.format_exc())
 
         self._rreact.update({
@@ -566,7 +612,7 @@ class AutomationBotInstance(commands.Cog):
 
         if channel.id == self._rreact.get("channel_id", None) and msg.id == self._rreact.get("message_id", None):
             if highest_reaction_count == 0:
-                await self.clear_raffle_reaction(save)
+                await self.clear_raffle_reaction(save=save)
                 return
 
             self._rreact["count"] = highest_reaction_count
@@ -642,6 +688,24 @@ class AutomationBotInstance(commands.Cog):
                 file=fp
             )
 
+
+    def get_event_details(self, event_id):
+        """Gets details about an event (like bosses)"""
+        details_path = self._persistence_path / 'event_details' / f'{event_id}.json'
+        if not details_path.is_file():
+            return {
+                "display_name": f'{event_id} (no event details file)'
+            }
+        try:
+            return json.loads(details_path.read_text(encoding='utf-8-sig'))
+        except Exception as ex:
+            logger.warning(f'Failed to load event details - {ex}:')
+            logger.warning(traceback.format_exc())
+            return {
+                "display_name": f'{event_id} (error loading event details)'
+            }
+
+
     async def status_tick(self):
         """Updates bot status message(s) if required and possible"""
 
@@ -713,6 +777,109 @@ class AutomationBotInstance(commands.Cog):
                 ),
                 file=fp
             )
+
+
+    async def handle_new_event(self, gameplay_event):
+        if self._event_alerts_channel is None:
+            return
+
+        shard = gameplay_event.get("shard", "UNKNOWN")
+        event_id = gameplay_event.get("event_id", "UNKNOWN")
+        eta = gameplay_event.get("ETA", None)
+        threshold = datetime.utcnow() + timedelta(minutes=2)
+        if eta is None or eta < threshold:
+            return
+
+        event_details = self.get_event_details(event_id)
+        display_name = event_details.get("display_name", f'{event_id} (no display name provided)')
+        role_id = event_details.get("role", None)
+
+        role_mention = ''
+        if role_id is not None:
+            role = self._event_alerts_channel.guild.get_role(role_id)
+            if role:
+                role_mention = f' {role.mention}'
+
+        formatted_message = f'{display_name} is starting on {shard} {get_discord_timestamp(eta, ":R")}{role_mention}'
+        await self._event_alerts_channel.send(formatted_message)
+
+
+    async def host_rss_tick(self):
+        if self._admin_channel is None:
+            return
+
+        config_path = self._persistence_path / 'host_server_notices.json'
+        if not config_path.is_file():
+            return
+
+        previous_alerts_path = self._persistence_path / 'previous_host_server_notices.json'
+        previous_alerts = set()
+        if previous_alerts_path.is_file():
+            previous_alerts_json = json.loads(previous_alerts_path.read_text(encoding='utf-8-sig'))
+            previous_alerts.update(previous_alerts_json["previous"])
+
+        config = json.loads(config_path.read_text(encoding='utf-8-sig'))
+        role_id = config["role"]
+        keywords = config["keywords"]
+        urls = config["urls"]
+
+        role = self._admin_channel.guild.get_role(role_id)
+
+        status_alerts = []
+        current_alerts = set()
+        for rss_url, rss_description in urls.items():
+            rss = None
+            async with aiohttp.ClientSession(loop=asyncio.get_event_loop()) as session:
+                async with asyncio.timeout(10):
+                    async with session.get(rss_url) as response:
+                        rss = feedparser.parse(await response.text())
+            if rss is None:
+                return
+
+            for entry in rss.entries:
+                entry_time = parsedate_to_datetime(entry.published).timestamp()
+
+                title = entry.title
+                link = entry.link
+                description = entry.description
+                searchable_text = f'{title} {description}'
+
+                matching_keywords = []
+                for keyword, keyword_description in keywords.items():
+                    if keyword in searchable_text:
+                        matching_keywords.append(keyword_description)
+
+                if not matching_keywords:
+                    continue
+
+                affected_str = ', '.join(sorted(matching_keywords))
+                alert_message = f'<t:{int(entry_time)}:F> (<t:{int(entry_time)}:R>) {affected_str} mentioned in [{rss_description}]({link})'
+                status_alerts.append((entry_time, alert_message))
+                current_alerts.add(alert_message)
+
+        new_alerts = current_alerts - previous_alerts
+
+        if new_alerts:
+            displayed_lines = []
+            for _, alert in sorted(status_alerts):
+                displayed_lines.append(alert)
+            if role:
+                displayed_lines.append(role.mention)
+
+            await self._admin_channel.send('\n'.join(displayed_lines))
+
+        if current_alerts != previous_alerts:
+            with open(previous_alerts_path, 'w', encoding='utf-8') as fp:
+                print(
+                    json.dumps(
+                        {"previous": list(current_alerts)},
+                        ensure_ascii=False,
+                        indent=2,
+                        separators=(',', ': ')
+                    ),
+                    file=fp
+                )
+        
 
     # Entry points
     ################################################################################
@@ -897,21 +1064,25 @@ class AutomationBotInstance(commands.Cog):
                 self._socket is not None and config.RABBITMQ and config.RABBITMQ.get("track_heartbeats", False)
             ):
                 try:
-                    async with asyncio.timeout(600):
+                    async with asyncio.timeout(300):
                         while heartbeat_waiting_set - set(self._socket.remote_heartbeats()):
                             await asyncio.sleep(1)
+                            if k8_task.done() and k8_task.exception():
+                                # Kubernetes gave up (say, no room to schedule a shard); no heartbeat is coming
+                                await k8_task  # Re-raise exception
                 except TimeoutError:
                     if k8_task:
                         await k8_task
 
+                    still_waiting = heartbeat_waiting_set - set(self._socket.remote_heartbeats())
                     started_shards = []
                     for shard in shards:
-                        if shard not in heartbeat_waiting_set:
+                        if shard not in still_waiting:
                             started_shards.append(shard)
 
                     lines = []
-                    if heartbeat_waiting_set:
-                        lines.append(f"Timed out waiting for shards [{','.join(heartbeat_waiting_set)}]")
+                    if still_waiting:
+                        lines.append(f"Timed out waiting for shards [{','.join(sorted(still_waiting))}]")
                     if started_shards:
                         lines.append(f"Started shards [{','.join(started_shards)}]")
                     await self.display(ctx, "\n".join(lines))
@@ -946,9 +1117,12 @@ class AutomationBotInstance(commands.Cog):
                 stopping_set = set(heartbeat_waiting_set)
                 starting_set = set()
                 try:
-                    async with asyncio.timeout(600):
+                    async with asyncio.timeout(300):
                         while heartbeat_waiting_set:
                             await asyncio.sleep(1)
+                            if k8_task.done() and k8_task.exception():
+                                # Kubernetes gave up (say, no room to schedule a shard); no heartbeat is coming
+                                await k8_task  # Re-raise exception
                             current_heartbeats = set(self._socket.remote_heartbeats())
 
                             just_stopped = stopping_set - current_heartbeats
@@ -999,28 +1173,100 @@ class AutomationBotInstance(commands.Cog):
 
         return raffle_seed
 
-    def send_tablist_event(self, event_name, time):
-        """Sends an event to display in the tab list"""
+    async def send_tablist_event(self, event_id, time, shard=None):
+        """Sends an event to display in the tab list
+
+shard is who the event belongs to, by default this bot (its RabbitMQ host name). The plugin shows it after the event's name
+for events it doesn't know, so it can carry text; it must not be the name of a real shard, as the plugin drops that
+shard's events when it goes offline."""
         event_data = {
-            "shard": config.RABBITMQ["host"],
-            "eventName": event_name,
+            "shard": shard if shard is not None else config.RABBITMQ["host"],
+            "eventName": event_id,
             "timeLeft": time,
             "status": "STARTING" if time > 0 else "IN_PROGRESS",
         }
-        self._socket.send_packet("*", "monumenta.eventbroadcast.update", event_data)
+        await self._socket.send_packet_async("*", "monumenta.eventbroadcast.update", event_data)
 
-    def broadcast_command(self, cmd, server_type="minecraft", shard="*"):
+    @contextlib.asynccontextmanager
+    async def tablist_event(self, event_id, stop_time, shard=None, enabled=True):
+        """Shows an event in the tab list for as long as the `async with` block runs
+
+It counts down to stop_time, then shows the event as in progress. The plugin drops an event from the
+tab list three minutes after its last update, so the event is sent again every 30 seconds. shard is as
+for send_tablist_event."""
+        if not enabled:
+            yield
+            return
+
+        async def keep_sending():
+            while True:
+                seconds_left = max(0, int((stop_time - datetime.now(timezone.utc)).total_seconds()))
+                try:
+                    await self.send_tablist_event(event_id, seconds_left, shard)
+                except Exception as e:
+                    # A missed update is fixed by the next one; don't let it end the event
+                    logger.warning("Failed to send the %s tab list event: %s", event_id, e)
+                await asyncio.sleep(30)
+
+        sender = asyncio.create_task(keep_sending())
+        try:
+            yield
+        finally:
+            # Waited for, so that a send it was in the middle of can't arrive after the event is cleared
+            sender.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await sender
+            await self.send_tablist_event(event_id, -1, shard)
+
+    async def delete_in_background(self, ctx: discord.ext.commands.Context, path):
+        """Renames a directory to 0_DELETING_<name>_<random>, then deletes it in the background; does nothing if it doesn't exist
+
+The new name is in the same folder, so the rename is instant. Deleting a folder of old shards takes minutes, and nothing
+waits for it: it reports in the channel when it's done. A folder already named 0_DELETING_ is deleted without renaming.
+If the bot restarts first, the folder is left, and delete_leftovers_in_background() deletes it later."""
+        path = path.rstrip("/")
+        if not os.path.exists(path):
+            return
+        doomed = path
+        if not os.path.basename(path).startswith("0_DELETING_"):
+            doomed = os.path.join(os.path.dirname(path), f"0_DELETING_{os.path.basename(path)}_{uuid.uuid4().hex[:8]}")
+            await self.run(ctx, ["mv", path, doomed])
+        await self.display(ctx, f"Deleting {path} in the background")
+
+        async def delete():
+            try:
+                await self.run(ctx, ["rm", "-rf", doomed])
+                await self.display(ctx, f"Finished deleting {path}")
+            except Exception:
+                await self.display(ctx, f"**ERROR: Failed to delete {doomed}!**")
+                await self.display_verbatim(ctx, traceback.format_exc())
+
+        # asyncio keeps only a weak reference to a task, so the set holds it until it's done
+        task = asyncio.create_task(delete())
+        self._background_deletes.add(task)
+        task.add_done_callback(self._background_deletes.discard)
+
+    async def delete_leftovers_in_background(self, ctx: discord.ext.commands.Context, folder):
+        """Deletes the 0_DELETING_ folders in folder that no running delete is working on, left when the bot restarted"""
+        if self._background_deletes:
+            # A running delete may be working on one of these folders
+            return
+        for name in sorted(os.listdir(folder)):
+            if name.startswith("0_DELETING_"):
+                await self.delete_in_background(ctx, os.path.join(folder, name))
+
+    async def broadcast_command(self, cmd, server_type="minecraft", shard="*"):
         """Broadcasts a command to all servers"""
         data = {
             "command": cmd
         }
         if server_type is not None:
             data["server_type"] = server_type
-        self._socket.send_packet(shard, "monumentanetworkrelay.command", data)
+        await self._socket.send_packet_async(shard, "monumentanetworkrelay.command", data)
 
-    def broadcast_json_msg(self, json_msg):
-        """Broadcasts a command to all servers"""
-        self.broadcast_command("tellraw @a[all_worlds=true] " + json.dumps(json_msg, ensure_ascii=False, separators=(',', ':')))
+    async def broadcast_json_msg(self, json_msg, shard="*"):
+        """Broadcasts a message to all players on all servers, or only on the given shard"""
+        await self.broadcast_command("tellraw @a[all_worlds=true] " + json.dumps(json_msg, ensure_ascii=False, separators=(',', ':')), shard=shard)
 
     async def _gameplay_event_summary(self):
         msg = []
@@ -1029,18 +1275,21 @@ class AutomationBotInstance(commands.Cog):
         expired_threshhold = now - timedelta(minutes=3)
 
         # Sorting also makes a copy of the collection, allowing entries to be removed
-        for event_name, event_map in sorted(self._gameplay_events.items()):
+        for event_id, event_map in sorted(self._gameplay_events.items()):
             for shard, gameplay_event in sorted(event_map.items()):
                 if gameplay_event["last_update"] < expired_threshhold:
                     event_map.pop(shard, None)
                     continue
 
+                event_details = self.get_event_details(event_id)
+                display_name = event_details.get("display_name", f'{event_id} (no display name provided)')
+
                 eta = gameplay_event.get("ETA", None)
                 if eta:
                     eta_timestamp = get_discord_timestamp(eta, ":R")
-                    msg.append(f'{event_name} is starting on {shard} {eta_timestamp}')
+                    msg.append(f'{display_name} is starting on {shard} {eta_timestamp}')
                 else:
-                    msg.append(f'{event_name} is in progress on {shard}')
+                    msg.append(f'{display_name} is in progress on {shard}')
 
         if not msg:
             msg.append("No events are currently in progress")
@@ -1055,7 +1304,7 @@ class AutomationBotInstance(commands.Cog):
             ns = 'play'
 
         await self.run(ctx, [os.path.join(_top_level, "rust/bin/redis_set_offline_player_score"), "redis://redis/", ns, name, objective, str(value), message], displayOutput=displayOutput)
-        self.broadcast_command(f"execute if entity {name} run scoreboard players set {name} {objective} {value}")
+        await self.broadcast_command(f"execute if entity {name} run scoreboard players set {name} {objective} {value}")
 
 
     async def _get_lockout_message(self):
@@ -1229,93 +1478,15 @@ Examples:
 
         await self.display(ctx, msg)
 
-    async def _list_shards_states_internal(self):
-        """Common check for a shard's state for use in the summaries
-
-        Format is
-        {
-            "valley-2": {
-                "status": "starting",
-                "reaction": ":arrow_up:",
-                "reaction_order": 1,
-                "last_change": <integer unix timestamp in seconds>,
-            }
-        }
-        """
-        tz = timezone.utc
-        shard_states_path = self._persistence_path / 'shard_states'
-        shard_states_path.mkdir(mode=0o775, parents=True, exist_ok=True)
-
-        previous_states = {}
-        for shard_state_path in shard_states_path.iterdir():
-            name = shard_state_path.name
-            if not (shard_state_path.is_file() and name.endswith('.json')):
-                continue
-            name = name[:-5] # Remove .json
-            previous_shard_state = None
-            try:
-                previous_shard_state = json.loads(shard_state_path.read_text(encoding='utf-8-sig'))
-            except Exception:
-                continue
-            previous_states[name] = previous_shard_state
-
-        current_states = {}
-        shards = await self._k8s.list()
-        for name, state in shards.items():
-            prev_status = previous_states.get(name, {}).get('status', None)
-            status = 'error'
-            reaction = ':exclamation:'
-            reaction_order = 99
-            if state["replicas"] == 1 and state["available_replicas"] == 1:
-                status = 'started'
-                reaction = ':white_check_mark:'
-                reaction_order = 0
-            elif state["replicas"] == 1 and state["available_replicas"] == 0:
-                status = 'starting'
-                reaction = ':arrow_up:'
-                reaction_order = 1
-            elif state["replicas"] == 0 and "pod_name" in state:
-                status = 'stopping'
-                reaction = ':arrow_down:'
-                reaction_order = 2
-            elif state["replicas"] == 0 and "pod_name" not in state:
-                status = 'stopped'
-                reaction = ':x:'
-                reaction_order = 3
-
-            if status == prev_status:
-                current_states[name] = previous_states[name]
-            else:
-                current_state = {
-                    "status": status,
-                    "reaction": reaction,
-                    "reaction_order": reaction_order,
-                    "last_change": int(datetime.now(tz).timestamp()),
-                }
-                current_states[name] = current_state
-                shard_state_path = shard_states_path / f'{name}.json'
-                with open(shard_state_path, 'w', encoding='utf-8') as fp:
-                    print(
-                        json.dumps(
-                            current_state,
-                            ensure_ascii=False,
-                            indent=2,
-                            separators=(',', ': ')
-                        ),
-                        file=fp
-                    )
-
-        return current_states
-
     async def _get_list_shards_str_status(self):
         """Get a status message formatted string"""
-        shards = await self._list_shards_states_internal()
+        shards = await self._shard_status.snapshot()
 
         buckets = {}
         for name, state in shards.items():
-            reaction = state['reaction']
-            reaction_order = state['reaction_order']
-            last_change = (state['last_change'] // 60) * 60 # Round to the nearest minute
+            reaction = state.reaction
+            reaction_order = state.reaction_order
+            last_change = (state.last_change // 60) * 60 # Round to the nearest minute
 
             if reaction_order not in buckets:
                 buckets[reaction_order] = {
@@ -1342,12 +1513,12 @@ Examples:
 
     async def _get_list_shards_str_summary(self):
         """Get a `~list shard summary` formatted string"""
-        shards = await self._list_shards_states_internal()
+        shards = await self._shard_status.snapshot()
 
         buckets = {}
         for name, state in shards.items():
-            reaction = state['reaction']
-            reaction_order = state['reaction_order']
+            reaction = state.reaction
+            reaction_order = state.reaction_order
 
             if reaction_order not in buckets:
                 buckets[reaction_order] = {
@@ -1360,20 +1531,30 @@ Examples:
         if len(shards) <= 0:
             msg.append("No shards to list")
         for _, bucket in sorted(buckets.items()):
-            msg.append(f'{bucket["reaction"]}: ' + ', '.join(bucket["shards"]))
+            # Shard names only, separated by two spaces, so the list can be pasted into ~start/~stop
+            msg.append(f'{bucket["reaction"]}: ' + '  '.join(bucket["shards"]))
 
         return "\n".join(msg)
 
     async def _get_list_shards_str_long(self):
         """Get a `~list shard` formatted string"""
-        shards = await self._list_shards_states_internal()
+        shards = await self._shard_status.snapshot()
+
+        if not shards:
+            return "No shards to list"
+
+        # Table layout: the name and player count are in inline code (monospace, spaces preserved),
+        # padded to a consistent width so the columns line up
+        counts = {name: ('-' if state.player_count is None else str(state.player_count)) for name, state in shards.items()}
+        name_width = max(len(name) for name in shards)
+        count_width = max(len(count) for count in counts.values())
 
         msg = []
-
         for name, state in shards.items():
-            msg.append(f'{state["reaction"]} {name} since {get_discord_timestamp(state["last_change"], ":R")}')
-        if not msg:
-            msg.append("No shards to list")
+            msg.append(
+                f'{state.reaction} `{name:<{name_width}} {counts[name]:>{count_width}}` players'
+                f' since {get_discord_timestamp(state.last_change, ":R")}'
+            )
 
         return "\n".join(msg)
 
@@ -1728,6 +1909,27 @@ Do not use for debugging quests or other scores that are likely to change often.
 
         await self.display(ctx, f"{setscores} player scores set both in redis (for offline players) and via broadcast (for online players)")
 
+    async def action_player_content(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
+        '''A tool to check what content a player is in, or transfer one more more offline players.
+Usage:
+`{cmdPrefix}player content get NickNackGus` - tells you which content NickNackGus is in
+`{cmdPrefix}player content histogram` - lists how many players are in each content
+`{cmdPrefix}player content transfer NickNackGus playerplots Off to playerplots` - sends NickNackGus to playerplots content with the history message 'off to playerplots'
+`{cmdPrefix}player content bulk_transfer lime,gray isles Some dungeons are closed` - sends everyone in lime and gray to the isles content with the history message 'some dungeons are closed'
+`{cmdPrefix}player content reset NickNackGus Tutorial testing` - resets which content NickNackGus is in with the history message 'tutorial testing'; this sends him to the tutorial
+'''
+
+        commandArgs = message.content[len(config.PREFIX + "player content") + 1:].split()
+
+        if len(commandArgs) == 0:
+            await self.help_internal(ctx, ["player content"], message.author)
+            return
+
+        ns = self._k8s.namespace
+        if ns in ('stage', 'volt'):
+            ns = 'play'
+        await self.run(ctx, [os.path.join(_top_level, "rust/bin/content_utils"), "redis://redis/", ns, *commandArgs], displayOutput=True)
+
     async def action_player_shard(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''A tool to check what shard a player is on, or transfer one more more offline players.
 Usage:
@@ -2064,8 +2266,9 @@ Usage: {cmdPrefix}player find <search_string>
             if search_string in namestr.lower():
                 # Retrieve the most recent name and prior names for this UUID
                 uuidstr = uuid.decode('utf-8')
-                current_namestr = uuid2name.get(uuid, None).decode('utf-8')
-                if (current_namestr) is None:
+                current_name = uuid2name.get(uuid, None)
+                current_namestr = None if current_name is None else current_name.decode('utf-8')
+                if current_namestr is None:
                     await self.display(ctx, f"Found matching name {namestr} with uuid {uuidstr} but somehow this uuid is not in uuid2name, this should not happen. Skipping this name in results.")
                     continue
 
@@ -2115,43 +2318,57 @@ If --debug argument is specified, will not stop dungeon shard before copying
 
         await self.generate_instances_internal(ctx, mention=message.author.mention, debug=debug, owner=message)
 
-    async def generate_instances_internal(self, ctx: discord.ext.commands.Context, mention=None, debug=False, owner=None):
-        '''Internals of {cmdPrefix}generate instances'''
-
+    async def clear_tmpreset(self, ctx: discord.ext.commands.Context):
+        """Deletes the previous update bundle's work folder"""
         await self.display(ctx, "Cleaning up old weekly update data...")
         await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpreset", None)
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset")
+
+    async def copy_dungeon_for_generation(self, ctx: discord.ext.commands.Context):
+        """Copies the dungeon shard for instance generation; the shard should be stopped"""
+        await self.display(ctx, "Copying the dungeon master copies...")
+        await self.run(ctx, "cp -a /home/epic/project_epic/dungeon /home/epic/5_SCRATCH/tmpreset/dungeon")
+
+    async def generate_instances_from_copy(self, ctx: discord.ext.commands.Context):
+        """Generates dungeon instances from the copy made by copy_dungeon_for_generation, then deletes the copy"""
+        await self.display(ctx, "Generating dungeon instances (this may take a while)...")
+        # Straight into TEMPLATE, because when prepare update bundle calls this it already holds the overworld shards
+        instance_gen_arg = " --dungeon-path /home/epic/5_SCRATCH/tmpreset/dungeon/ --out-folder /home/epic/5_SCRATCH/tmpreset/TEMPLATE/"
+        await self.run(ctx, os.path.join(_top_level, "utility_code/dungeon_instance_gen.py") + instance_gen_arg)
+
+        await self.display(ctx, "Cleaning up instance generation temp files...")
+        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpreset/dungeon")
+        await self.display(ctx, "Dungeon instance generation complete!")
+
+    async def generate_instances_internal(self, ctx: discord.ext.commands.Context, mention=None, debug=False, owner=None):
+        '''Internals of {cmdPrefix}generate instances'''
+
+        await self.clear_tmpreset(ctx)
 
         if not debug:
             await self.display(ctx, "Stopping the dungeon shard...")
             await self.stop(ctx, "dungeon", owner=owner)
 
-        await self.display(ctx, "Copying the dungeon master copies...")
-        await self.run(ctx, "cp -a /home/epic/project_epic/dungeon /home/epic/5_SCRATCH/tmpreset/dungeon")
+        await self.copy_dungeon_for_generation(ctx)
 
         if not debug:
             await self.display(ctx, "Restarting the dungeon shard...")
             await self.start(ctx, "dungeon", wait=False, owner=owner)
 
-        await self.display(ctx, "Generating dungeon instances (this may take a while)...")
-        instance_gen_arg = " --dungeon-path /home/epic/5_SCRATCH/tmpreset/dungeon/ --out-folder /home/epic/5_SCRATCH/tmpreset/dungeons-out/"
-        await self.run(ctx, os.path.join(_top_level, "utility_code/dungeon_instance_gen.py") + instance_gen_arg)
-        await self.run(ctx, "mv /home/epic/5_SCRATCH/tmpreset/dungeons-out /home/epic/5_SCRATCH/tmpreset/TEMPLATE")
-
-        await self.display(ctx, "Cleaning up instance generation temp files...")
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpreset/dungeon")
-        await self.display(ctx, "Dungeon instance generation complete!")
+        await self.generate_instances_from_copy(ctx)
         if mention is not None:
             await self.display(ctx, mention)
 
     async def action_prepare_update_bundle(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
-        '''prepare update bundle <version> [--debug] [--skip-commit] [--skip-replacements] [--skip-generation]
+        '''prepare update bundle <version> [--debug] [--skip-tests] [--skip-commit] [--skip-replacements]
 
 Does several things:
+- Runs the automation tests, stopping if any fail (skipped by --skip-tests)
 - Deletes any existing update bundle
 - Commits the data folder, runs autoformat on the data folder, printing errors, commits the autoformat, and tags the commit with <version> (skipped by --skip-commit)
-- Runs replacements on valley/isles/dungeon/structures (skipped by --skip-replacements)
-- Runs {cmdPrefix}generate instances (skipped by --skip-generation)
+- Stops valley, isles, ring and dungeon one at a time, and while each is stopped runs replacements on it (skipped by --skip-replacements) and copies it
+- Runs replacements on structures (skipped by --skip-replacements)
+- Generates dungeon instances from the dungeon copy
 - Packages up the update bundle
 
 If specified, --debug implies --skip-format, and --skip-replacements. Shards will not be stopped before copying data.
@@ -2161,9 +2378,9 @@ Must be run before starting the update on the play server
 '''
 
         debug = False
+        skip_tests = False
         skip_commit = False
         skip_replacements = False
-        skip_generation = False
         version = None
         args = message.content[len(config.PREFIX + cmd) + 1:].strip().split(" ")
 
@@ -2183,59 +2400,21 @@ Must be run before starting the update on the play server
             skip_replacements = True
             await self.display(ctx, "--skip-replacements mode enabled! Will not run replacements")
 
-        if "--skip-generation" in args or skip_generation:
-            skip_generation = True
-            await self.display(ctx, "--skip-generation mode enabled! Will not run instance generation. **This probably isn't what you want.**")
+        if "--skip-tests" in args:
+            skip_tests = True
+            await self.display(ctx, "--skip-tests mode enabled! Will not run the automation tests")
 
-        tz = timezone.utc
-        now = datetime.now(tz)
-        second = timedelta(seconds=1)
-        seconds_delay = 60
-        stop_time = now + timedelta(seconds=seconds_delay)
-        if not skip_replacements:
-            self.broadcast_json_msg([
-                "",
-                {"text": "[Alert] ", "color":"red"},
-                {"text": f"We're preparing an update bundle in {seconds_delay} seconds. The ", "color":"white"},
-                {"text": "overworld and dungeon", "color":"red"},
-                {"text": " shards will be stopped temporarily. Other shards remain available.", "color":"white"},
-            ])
-            self.broadcast_command("execute as @a[all_worlds=true] at @s run playsounds @s @s master sound minecraft:entity.ravager.celebrate 1.0 2.0 1")
-            self.send_tablist_event("SCHEDULED_MAINTENANCE", ((stop_time - now) / second) // 1)
-        elif not debug:
-            self.broadcast_json_msg([
-                "",
-                {"text": "[Alert] ", "color":"red"},
-                {"text": f"We're preparing an update bundle in {seconds_delay} seconds. The ", "color":"white"},
-                {"text": "overworld", "color":"red"},
-                {"text": " shards will be stopped temporarily. Other shards remain available.", "color":"white"},
-            ])
-            self.broadcast_command("execute as @a[all_worlds=true] at @s run playsounds @s @s master sound minecraft:entity.ravager.celebrate 1.0 2.0 1")
-            self.send_tablist_event("SCHEDULED_MAINTENANCE", ((stop_time - now) / second) // 1)
-
-        async def await_warning_delay():
-            await self.display(ctx, "Giving devs time to wrap up what they're doing")
-            remaining_seconds = (stop_time - datetime.now(tz)) / timedelta(seconds=1)
-            if remaining_seconds <= 0:
-                return
-
-            try:
-                async with asyncio.timeout(remaining_seconds):
-                    while True:
-                        await asyncio.sleep(3)
-                        remaining_seconds = (stop_time - datetime.now(tz)) / second
-                        self.send_tablist_event("SCHEDULED_MAINTENANCE", remaining_seconds)
-            except TimeoutError:
-                pass
-
+        # Check the version before warning anyone
         if not skip_commit:
             repo = git.Repo('/home/epic/project_epic/server_config/data')
             tags = sorted(repo.tags, key=lambda t: t.commit.committed_datetime)
             str_tags = [tag.name for tag in tags]
             latest_tag = str_tags[-1]
 
-            if len(args) > 0 and not args[0].startswith("--") and len(args[0]) > 2:
-                version = args[0]
+            for arg in args:
+                if not arg.startswith("--") and len(arg) > 2:
+                    version = arg
+                    break
 
             if version is None:
                 await self.display(ctx, f"Version must be specified. Latest version is {latest_tag}")
@@ -2247,116 +2426,155 @@ Must be run before starting the update on the play server
                 await self.display(ctx, message.author.mention)
                 return
 
-            await self.cd(ctx, '/home/epic/project_epic/server_config/data')
-            await self.run(ctx, 'git add .')
-            await self.run(ctx, ['git', 'commit', '-m', "Update bundle pre autoformat", '-s'], ret=[0, 1])
-            await self.run(ctx, os.path.join(_top_level, "utility_code/autoformat_cleanup_loot_tables_and_quests.py"), displayOutput=True)
-            await self.cd(ctx, '/home/epic/project_epic/server_config/data')
-            await self.run(ctx, 'git add .')
-            await self.run(ctx, ['git', 'commit', '-m', "Update bundle post autoformat", '-s'], ret=[0, 1])
+        # Before anyone is warned, so a failure stops the bundle early
+        if not skip_tests:
+            await self.display(ctx, "Running the automation tests...")
+            await self.run(ctx, ["pypy3", "-m", "pytest", "-q", "-p", "no:cacheprovider", os.path.join(_top_level, "tests")], displayOutput=True)
 
-        if not skip_replacements:
-            await await_warning_delay()
-            await self.run_replacements_internal(ctx, ["valley", "isles", "ring", "dungeon", "structures"], do_prune=True, owner=message)
+        # Stopped one at a time, in this order
+        bundle_shards = ["valley", "isles", "ring", "dungeon"]
 
-        if not skip_commit:
-            await self.cd(ctx, '/home/epic/project_epic/server_config/data')
-            await self.run(ctx, 'git add .')
-            await self.run(ctx, ['git', 'commit', '-m', "Update bundle post replacements", '-s'], ret=[0, 1])
-            await self.run(ctx, ['git', 'tag', version])
+        tz = timezone.utc
+        now = datetime.now(tz)
+        second = timedelta(seconds=1)
+        seconds_delay = 60
+        stop_time = now + timedelta(seconds=seconds_delay)
 
-        if not skip_generation:
-            await self.generate_instances_internal(ctx, debug=debug, owner=message)
+        # Shown in the tab list from the announcement until the bundle is finished
+        async with self.tablist_event("SCHEDULED_MAINTENANCE", stop_time, enabled=not debug):
+            if not debug:
+                await self.broadcast_json_msg([
+                    "",
+                    {"text": "[Alert] ", "color":"red"},
+                    {"text": f"We're preparing an update bundle in {seconds_delay} seconds. These shards will be stopped one at a time, in this order: ", "color":"white"},
+                    {"text": ", ".join(bundle_shards), "color":"red"},
+                    {"text": ". Other shards remain available.", "color":"white"},
+                ])
+                await self.broadcast_command("execute as @a[all_worlds=true] at @s run playsounds @s @s master sound minecraft:entity.ravager.celebrate 1.0 2.0 1")
 
-        if not debug:
-            await self.display(ctx, "Stopping valley, isles, ring...")
-            await await_warning_delay()
-            await self.stop(ctx, ["valley", "isles", "ring"], owner=message)
+            async def await_warning_delay():
+                await self.display(ctx, "Giving devs time to wrap up what they're doing")
+                remaining_seconds = (stop_time - datetime.now(tz)) / second
+                if remaining_seconds > 0:
+                    await asyncio.sleep(remaining_seconds)
 
-        await self.display(ctx, "Copying valley...")
-        await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/Project_Epic-valley /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/azacor /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/coalrrupted_sierhaven /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/sanctum /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/snowspirit /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/verdant /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/valley/quests /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/")
+            if not skip_commit:
+                await self.cd(ctx, '/home/epic/project_epic/server_config/data')
+                await self.run(ctx, GIT_ADD_ALL)
+                await self.run(ctx, ['git', 'commit', '-m', "Update bundle pre autoformat", '-s'], ret=[0, 1])
+                await self.run(ctx, os.path.join(_top_level, "utility_code/autoformat_cleanup_loot_tables_and_quests.py"), displayOutput=True)
+                await self.cd(ctx, '/home/epic/project_epic/server_config/data')
+                await self.run(ctx, GIT_ADD_ALL)
+                await self.run(ctx, ['git', 'commit', '-m', "Update bundle post autoformat", '-s'], ret=[0, 1])
 
-        if not debug:
-            await self.display(ctx, "Restarting the valley shard...")
-            await self.start(ctx, "valley", wait=False, owner=message)
+            # Worlds copied from each overworld shard into the bundle
+            overworld_worlds = {
+                "valley": ["Project_Epic-valley", "azacor", "koal", "sanctum", "snowspirit", "verdant", "quests"],
+                "isles": ["Project_Epic-isles", "mist", "remorse", "quests"],
+                "ring": ["Project_Epic-ring", "ampedcoven", "aurora", "godspore", "intruder", "land_of_storms", "portal", "quests", "ruin", "skr"],
+            }
 
-        await self.display(ctx, "Copying isles...")
-        await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset/TEMPLATE/isles")
-        await self.run(ctx, "cp -a /home/epic/project_epic/isles/Project_Epic-isles /home/epic/5_SCRATCH/tmpreset/TEMPLATE/isles/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/isles/mist /home/epic/5_SCRATCH/tmpreset/TEMPLATE/isles/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/isles/remorse /home/epic/5_SCRATCH/tmpreset/TEMPLATE/isles/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/isles/quests /home/epic/5_SCRATCH/tmpreset/TEMPLATE/isles/")
+            await self.clear_tmpreset(ctx)
 
-        if not debug:
-            await self.display(ctx, "Restarting the isles shard...")
-            await self.start(ctx, "isles", wait=False, owner=message)
+            if not debug:
+                await await_warning_delay()
 
-        await self.display(ctx, "Copying ring...")
-        await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/Project_Epic-ring /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/ampedcoven /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/aurora /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/godspore /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/intruder /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/land_of_storms /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/portal /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/quests /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/ruin /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
-        await self.run(ctx, "cp -a /home/epic/project_epic/ring/skr /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/")
+            # Each shard is stopped once. While it's stopped, its replacements run, and then it's copied: the overworld
+            # shards into the bundle, and the dungeon shard to a work folder that instances are generated from below.
+            # --debug copies the shards without stopping them.
+            for i, shard in enumerate(bundle_shards):
+                after = ", ".join(bundle_shards[i + 1:])
+                # Shown under the maintenance event while the shard is processed, e.g. "Bundling isles (next: ring, dungeon)".
+                # The plugin shows an event it doesn't know as its name followed by its shard field, which carries the text
+                progress = f"{shard} (next: {after})" if after else f"{shard} (last)"
+                async with self.tablist_event("BUNDLING", stop_time, shard=progress, enabled=not debug):
+                    if not debug:
+                        # Announced on every shard, as people move between shards while the bundle runs
+                        await self.broadcast_json_msg([
+                            "",
+                            {"text": "[Alert] ", "color":"red"},
+                            {"text": "Update bundle: stopping ", "color":"white"},
+                            {"text": shard, "color":"red"},
+                            {"text": f" now. Next: {after}." if after else " now, the last one.", "color":"white"},
+                        ])
+                        await self.broadcast_command("execute as @a[all_worlds=true] at @s run playsounds @s @s master sound minecraft:entity.ravager.celebrate 1.0 2.0 1")
+                        await self.display(ctx, f"Stopping the {shard} shard...")
+                        await self.stop(ctx, shard, owner=message)
 
-        if not debug:
-            await self.display(ctx, "Restarting the ring shards...")
-            await self.start(ctx, "ring", wait=False, owner=message)
+                    if not skip_replacements:
+                        await self.replace_stopped_shard(ctx, shard, do_prune=True)
 
-        await self.display(ctx, "Copying purgatory...")
-        await self.run(ctx, "cp -a /home/epic/project_epic/purgatory /home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
+                    if shard == "dungeon":
+                        await self.copy_dungeon_for_generation(ctx)
+                    else:
+                        await self.display(ctx, f"Copying {shard}...")
+                        await self.run(ctx, f"mkdir -p /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}")
+                        for world in overworld_worlds[shard]:
+                            await self.run(ctx, f"cp -a /home/epic/project_epic/{shard}/{world} /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/")
 
-        await self.display(ctx, "Sanitizing R1's items area...")
-        await self.run(ctx, os.path.join(_top_level, "utility_code/sanitize_world.py") + " --world /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/Project_Epic-valley --pos1 1140,0,2564 --pos2 1275,123,2811")
-        await self.display(ctx, "Sanitizing R2's items area...")
-        await self.run(ctx, os.path.join(_top_level, "utility_code/sanitize_world.py") + " --world /home/epic/5_SCRATCH/tmpreset/TEMPLATE/isles/Project_Epic-isles --pos1 1140,0,2564 --pos2 1275,123,2811")
-        await self.display(ctx, "Sanitizing R3's items area...")
-        await self.run(ctx, os.path.join(_top_level, "utility_code/sanitize_world.py") + " --world /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/Project_Epic-ring --pos1 1140,0,2564 --pos2 1275,123,2811")
+                    if not debug:
+                        # Nothing after this needs the shard, so don't wait for it to come up
+                        await self.display(ctx, f"Starting the {shard} shard again, without waiting for it...")
+                        await self.start(ctx, shard, wait=False, owner=message)
 
-        await self.display(ctx, "Copying server_config...")
-        await self.run(ctx, "cp -a /home/epic/project_epic/server_config /home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
+            if not skip_replacements:
+                await self.replace_structures(ctx)
 
-        # This collection of git commands creates a "blobless" clone of the data repo for deployment to the play server
-        # This is much smaller than the full repo, only containing the current working set & commit history
-        # All local changes and index are preserved exactly as if it was a full copy
-        # To check out or interact with files on other branches, will require a way to authenticate against the minecraft-data git repo
-        await self.display(ctx, "Compacting data git repo...")
-        await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset/TEMPLATE/server_config")
-        await self.run(ctx, "mv data data.orig")
-        if debug:
-            await self.run(ctx, "du -hs data.orig")
-        await self.run(ctx, "git config --global uploadpack.allowFilter true")
-        await self.run(ctx, "git clone --no-local --filter=blob:none --no-checkout data.orig data")
-        if debug:
-            await self.run(ctx, "du -hs data")
-        await self.run(ctx, "rsync -a --exclude=.git data.orig/ data/")
-        if debug:
-            await self.run(ctx, "du -hs data")
-        await self.cd(ctx, "data")
-        await self.run(ctx, "git reset .", suppressStdErr=True)
-        await self.run(ctx, "git remote set-url origin git@github.com:TeamMonumenta/minecraft-data.git")
-        await self.cd(ctx, "..")
-        await self.run(ctx, "rm -rf data.orig")
-        if debug:
-            await self.run(ctx, "du -hs data")
+            if not skip_commit:
+                await self.cd(ctx, '/home/epic/project_epic/server_config/data')
+                await self.run(ctx, GIT_ADD_ALL)
+                await self.run(ctx, ['git', 'commit', '-m', "Update bundle post replacements", '-s'], ret=[0, 1])
+                await self.run(ctx, ['git', 'tag', version])
 
-        await self.display(ctx, "Packaging up update bundle...")
-        await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset")
-        await self.run(ctx, "rm -f /home/epic/4_SHARED/project_epic_build_template.tgz")
-        await self.run(ctx, ["tar", "-I", "pigz --best", "-cf", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz", "TEMPLATE"])
-        await self.run(ctx, ["mv", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz", "/home/epic/4_SHARED/project_epic_build_template.tgz"])
+            await self.generate_instances_from_copy(ctx)
+
+            await self.display(ctx, "Copying purgatory...")
+            await self.run(ctx, "cp -a /home/epic/project_epic/purgatory /home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
+
+            await self.display(ctx, "Sanitizing R1's items area...")
+            await self.run(ctx, os.path.join(_top_level, "utility_code/sanitize_world.py") + " --world /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/Project_Epic-valley --pos1 1140,0,2564 --pos2 1275,123,2811")
+            await self.display(ctx, "Sanitizing R2's items area...")
+            await self.run(ctx, os.path.join(_top_level, "utility_code/sanitize_world.py") + " --world /home/epic/5_SCRATCH/tmpreset/TEMPLATE/isles/Project_Epic-isles --pos1 1140,0,2564 --pos2 1275,123,2811")
+            await self.display(ctx, "Sanitizing R3's items area...")
+            await self.run(ctx, os.path.join(_top_level, "utility_code/sanitize_world.py") + " --world /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ring/Project_Epic-ring --pos1 1140,0,2564 --pos2 1275,123,2811")
+
+            # Delete old versions of symlinked plugin/mod jars so they don't pile up and get copied into the bundle
+            await self.display(ctx, "Cleaning up old plugin and mod jars...")
+            await self.run(ctx, os.path.join(_top_level, "utility_code/plugins_symlink_cleanup.py") + " /home/epic/project_epic/server_config/plugins")
+            await self.run(ctx, os.path.join(_top_level, "utility_code/plugins_symlink_cleanup.py") + " /home/epic/project_epic/server_config/mods")
+
+            await self.display(ctx, "Copying server_config...")
+            await self.run(ctx, "cp -a /home/epic/project_epic/server_config /home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
+
+            # This collection of git commands creates a "blobless" clone of the data repo for deployment to the play server
+            # This is much smaller than the full repo, only containing the current working set & commit history
+            # All local changes and index are preserved exactly as if it was a full copy
+            # To check out or interact with files on other branches, will require a way to authenticate against the minecraft-data git repo
+            await self.display(ctx, "Compacting data git repo...")
+            await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset/TEMPLATE/server_config")
+            await self.run(ctx, "mv data data.orig")
+            if debug:
+                await self.run(ctx, "du -hs data.orig")
+            await self.run(ctx, "git config --global uploadpack.allowFilter true")
+            await self.run(ctx, "git clone --no-local --filter=blob:none --no-checkout data.orig data")
+            if debug:
+                await self.run(ctx, "du -hs data")
+            await self.run(ctx, "rsync -a --exclude=.git data.orig/ data/")
+            if debug:
+                await self.run(ctx, "du -hs data")
+            await self.cd(ctx, "data")
+            await self.run(ctx, "git reset .", suppressStdErr=True)
+            await self.run(ctx, "git remote set-url origin git@github.com:TeamMonumenta/minecraft-data.git")
+            await self.cd(ctx, "..")
+            await self.run(ctx, "rm -rf data.orig")
+            if debug:
+                await self.run(ctx, "du -hs data")
+
+            await self.display(ctx, "Packaging up update bundle...")
+            await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset")
+            await self.run(ctx, "rm -f /home/epic/4_SHARED/project_epic_build_template.tgz")
+            await self.run(ctx, ["tar", "-I", "pigz --best", "-cf", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz", "TEMPLATE"])
+            await self.run(ctx, ["mv", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz", "/home/epic/4_SHARED/project_epic_build_template.tgz"])
 
         await self.display(ctx, "Update bundle ready!")
         await self.display(ctx, message.author.mention)
@@ -2396,7 +2614,7 @@ Examples:
                 await self.display(ctx, "--skip-replacements specified, will not run replacements on copied worlds")
             elif shard in ("valley", "isles", "ring",):
                 main_shards.append(shard)
-            elif shard in ["white", "orange", "magenta", "lightblue", "yellow", "lime", "pink", "gray", "lightgray", "cyan", "purple", "blue", "brown", "green", "red", "black", "teal", "forum", "tutorial", "reverie", "rush", "willows", "shiftingcity", "labs", "depths", "corridors", "gallery", "portal", "ruin", "hexfall", "skt", "zenith", "indigo"]:
+            elif shard in ["white", "orange", "magenta", "lightblue", "yellow", "lime", "pink", "gray", "lightgray", "cyan", "purple", "blue", "brown", "green", "red", "black", "teal", "forum", "tutorial", "reverie", "rush", "willows", "shiftingcity", "labs", "depths", "corridors", "gallery", "hexfall", "skt", "zenith", "indigo", "fortune"]:
                 instance_gen_required.append(shard)
             else:
                 await self.display(ctx, f"Unknown shard specified: {shard}; aborting")
@@ -2433,7 +2651,7 @@ Examples:
                 if run_replacements:
                     await self.display(ctx, f"Running replacements on copied version of {shard}...")
                     args = f" --worlds /home/epic/5_SCRATCH/tmpstage/TEMPLATE/{shard}"
-                    await self.run(ctx, os.path.join(_top_level, "utility_code/replace_items.py") + args, displayOutput=True)
+                    await self.run(ctx, os.path.join(_top_level, "utility_code/replace_items.py") + args)
                     args = f" --worlds /home/epic/5_SCRATCH/tmpstage/TEMPLATE/{shard} --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json"
                     await self.run(ctx, os.path.join(_top_level, "utility_code/replace_mobs.py") + args, displayOutput=True)
 
@@ -2454,7 +2672,7 @@ Examples:
             if run_replacements:
                 await self.display(ctx, "Running replacements on copied dungeon masters...")
                 args = " --worlds /home/epic/5_SCRATCH/tmpstage/dungeon"
-                await self.run(ctx, os.path.join(_top_level, "utility_code/replace_items.py") + args, displayOutput=True)
+                await self.run(ctx, os.path.join(_top_level, "utility_code/replace_items.py") + args)
                 args = " --worlds /home/epic/5_SCRATCH/tmpstage/dungeon --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json"
                 await self.run(ctx, os.path.join(_top_level, "utility_code/replace_mobs.py") + args, displayOutput=True)
 
@@ -2477,7 +2695,7 @@ Examples:
                         + " --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json")
                 await self.run(ctx, os.path.join(_top_level, "utility_code/replace_items.py"
                                                  + " --schematics /home/epic/5_SCRATCH/tmpstage/TEMPLATE/server_config/data/structures"
-                                                 + " --structures /home/epic/5_SCRATCH/tmpstage/TEMPLATE/server_config/data/generated"), displayOutput=True)
+                                                 + " --structures /home/epic/5_SCRATCH/tmpstage/TEMPLATE/server_config/data/generated"))
                 await self.run(ctx, os.path.join(_top_level, "utility_code/replace_mobs.py") + args, displayOutput=True)
 
         await self.display(ctx, "Packaging up stage bundle...")
@@ -2529,6 +2747,7 @@ You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
         await self.display(ctx, "Stopping all shards...")
         shards = await self._k8s.list()
         await self.stop(ctx, [shard for shard in self._shards if shard.replace('_', '') in shards], owner=message)
+        shards = await self._k8s.list()
         for shard in [shard for shard in self._shards if shard.replace('_', '') in shards]:
             if shards[shard.replace('_', '')]['replicas'] != 0:
                 await self.display(ctx, f"ERROR: shard {shard} is still running!")
@@ -2542,9 +2761,8 @@ You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
             await self.run(ctx, f"cp -a {self._shards['valley']}/banned-players.json /home/epic/4_SHARED/op-ban-sync/stage/")
             await self.run(ctx, f"cp -a {self._shards['valley']}/ops.json /home/epic/4_SHARED/op-ban-sync/stage/")
 
-        await self.display(ctx, "Deleting previous update data...")
         await self.cd(ctx, self._server_dir)
-        await self.run(ctx, "rm -rf 0_PREVIOUS")
+        await self.delete_in_background(ctx, f"{self._server_dir}/0_PREVIOUS")
         await self.run(ctx, "mkdir 0_PREVIOUS")
 
         await self.display(ctx, f"Moving [{' '.join(folders_to_update)}] to 0_PREVIOUS...")
@@ -2584,9 +2802,12 @@ You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
             await self.run(ctx, "ln -s ../../../server_config/data/plugins/ring/MonumentaStructureManagement/newconfig.yml config.yml")
             await self.cd(ctx, self._server_dir)
 
-        # Apply the warps from the build server
-        await self.run(ctx, f"mkdir -p {self._server_dir}/{shard}/plugins/MonumentaWarps")
-        await self.run(ctx, f"cp -a /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/warps.yml {self._server_dir}/{shard}/plugins/MonumentaWarps/warps.yml", None)
+        # Apply the warps from the build server, for the shards the bundle has them for
+        for shard in folders_to_update:
+            if not os.path.isfile(f"/home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/warps.yml"):
+                continue
+            await self.run(ctx, f"mkdir -p {self._server_dir}/{shard}/plugins/MonumentaWarps")
+            await self.run(ctx, f"cp -a /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/warps.yml {self._server_dir}/{shard}/plugins/MonumentaWarps/warps.yml")
 
         await self.display(ctx, "Checking for broken symbolic links...")
         await self.run(ctx, "find . -xtype l", displayOutput=True)
@@ -2667,8 +2888,8 @@ old coreprotect data will be removed at the 5 minute mark.
             1,
         ], reverse=True)
 
-        self.send_tablist_event("SCHEDULED_MAINTENANCE", ((stop_time - now) / second) // 1)
-        self.broadcast_json_msg([
+        await self.send_tablist_event("SCHEDULED_MAINTENANCE", ((stop_time - now) / second) // 1)
+        await self.broadcast_json_msg([
                                  "",
                                  {"text":"[Alert] ", "color":"red"},
                                  {"text":"Monumenta is going down at ", "color":"white"},
@@ -2691,9 +2912,9 @@ old coreprotect data will be removed at the 5 minute mark.
             return f"{minutes} minutes"
 
         async def send_broadcast_stop_msg(seconds):
-            self.send_tablist_event("SCHEDULED_MAINTENANCE", seconds)
+            await self.send_tablist_event("SCHEDULED_MAINTENANCE", seconds)
             time_left = seconds_to_string(seconds)
-            self.broadcast_json_msg([
+            await self.broadcast_json_msg([
                                  "",
                                  {"text":"[Alert] ", "color":"red"},
                                  {"text":"The Monumenta server is stopping in ", "color":"white"},
@@ -2712,7 +2933,7 @@ old coreprotect data will be removed at the 5 minute mark.
                     while True:
                         await asyncio.sleep(3)
                         remaining_seconds = (stop_time - datetime.now(tz)) / second
-                        self.send_tablist_event("SCHEDULED_MAINTENANCE", remaining_seconds)
+                        await self.send_tablist_event("SCHEDULED_MAINTENANCE", remaining_seconds)
             except TimeoutError:
                 pass
 
@@ -2720,24 +2941,26 @@ old coreprotect data will be removed at the 5 minute mark.
                 await self.display(ctx, "Clearing coreprotect data older than 30 days")
                 for shard in self._shards:
                     if "plots" in shard:
-                        self.broadcast_command('co purge t:180d', shard=shard)
+                        await self.broadcast_command('co purge t:180d', shard=shard)
                     elif shard not in ["build",]:
-                        self.broadcast_command('co purge t:30d', shard=shard)
+                        await self.broadcast_command('co purge t:30d', shard=shard)
             if next_target == 15:
-                self.broadcast_command('save-all')
+                await self.broadcast_command('save-all')
 
             await send_broadcast_stop_msg(next_target)
 
         # Stop velocity (I guess you could uh... run maintenance?)
-        self.broadcast_command('maintenance on', server_type="proxy")
+        await self.broadcast_command('maintenance on', server_type="proxy")
         await asyncio.sleep(5)
-        # TODO: don't hardcode velocity instances here
+        # TODO: don't hardcode velocity instances here - label k8s deployments with their server type
+        # (minecraft/proxy) and select proxies by that label. Stopped shards send no heartbeats, so their
+        # type can't come from network relay.
         shards = await self._k8s.list()
         velocityShards = list(filter(lambda x: (x.startswith("velocity")), shards))
         await self.stop(ctx, velocityShards, owner=message)
 
         await self.display(ctx, message.author.mention)
-        self.send_tablist_event("SCHEDULED_MAINTENANCE", -1)
+        await self.send_tablist_event("SCHEDULED_MAINTENANCE", -1)
 
     async def action_stop_and_backup(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''Dangerous!
@@ -2843,22 +3066,83 @@ DELETES DUNGEON CORE PROTECT DATA'''
         vote_raffle(raffle_seed, 'redis', raffle_results, dry_run=dry_run)
         await self.run(ctx, f"cat {raffle_results}", displayOutput=True)
 
+    async def backup_snapshot_task(self, ctx: discord.ext.commands.Context, snapshot_dir: str, folder_name: str, backup_path: str):
+        """Creates a backup archive of a ZFS snapshot directory, in the background
+
+        Deliberately does not change the bot's working directory (which is global to the whole bot),
+        so that other commands can be run while this is still going.
+        """
+        try:
+            # Post-update archives hold everything under one top-level folder named after the server
+            # directory (m17/server_config/..., m17/valley/...), as all the older ones in 1_ARCHIVE do. It keeps
+            # archives from different hosts and weeks apart when unpacked side by side, and postprocess_archive.sh
+            # and recombine_archive.sh rely on it: they re-pack an unpacked archive with `tar ... *`, which
+            # would leave out any top-level dotfiles if the contents weren't inside that folder.
+            # Tarring up the snapshot's '.' names the members ./whatever, so --transform renames them to
+            # folder_name/whatever. Its rh flags apply the rename to member names and hard link targets only - without them
+            # relative symlink targets would be rewritten too, which would break every plugin symlink.
+            # Written under another name and renamed when complete, so that a backup cut short (the bot
+            # restarting, say) can't be mistaken for a finished one
+            partial_path = f"{backup_path}.partial"
+            await self.run(ctx, ["tar", "--exclude=./0_PREVIOUS", "--exclude=./0_DELETING_*", "--transform", f"flags=rh;s|^\\.|{folder_name}|", "-I", "pigz --best", "-cf", partial_path, "-C", snapshot_dir, "."])
+            await self.run(ctx, ["mv", partial_path, backup_path])
+            await self.display(ctx, f"Post-update backup complete: `{backup_path}`")
+        except Exception:
+            await self.display(ctx, "**ERROR: Post-update backup failed!**")
+            await self.display_verbatim(ctx, traceback.format_exc())
+
     async def action_weekly_update(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''Dangerous!
-Performs the weekly update on the play server. Requires StopAndBackupAction.'''
+Performs the weekly update on the play server. Requires StopAndBackupAction.
 
-        # Check for any arguments
-        commandArgs = message.content[len(config.PREFIX):].strip()
-        min_phase = 0
-        if len(commandArgs) > len(cmd) + 1:
-            min_phase = int(commandArgs[len(cmd) + 1:].strip())
-        await self.display(ctx, f"Starting from phase {min_phase} at <t:{int(time.time())}:F>")
+`{cmdPrefix}weekly update [first phase] [--last <phase>] [--skip <phase> <phase>,<phase>...]`
+Runs phases from the first phase (default 0) to the last (default all), leaving out skipped ones.
+Skipped phases can be separated by spaces or commas, and --skip can be given more than once.'''
+
+        parser = CommandArgumentParser(f"{config.PREFIX}{cmd}")
+        parser.add_argument("first", nargs="?", type=int, default=0, metavar="first phase")
+        parser.add_argument("--last", type=int, default=math.inf, metavar="<phase>")
+        parser.add_argument("--skip", type=comma_separated_ints, nargs="+", action="extend", default=[], metavar="<phase>")
+        try:
+            args = parser.parse_text(message.content[len(config.PREFIX + cmd):])
+            if min(args.first, args.last) < 0:
+                parser.error("phases can't be negative")
+            if args.first > args.last:
+                parser.error(f"the first phase ({args.first}) is after the last ({args.last})")
+        except CommandArgumentError as ex:
+            await self.display(ctx, str(ex))
+            return
+        min_phase = args.first
+        max_phase = args.last
+        # Each value given to --skip is a list, from comma_separated_ints
+        skip_phases = {number for value in args.skip for number in value}
+
+        def phase(number):
+            return min_phase <= number <= max_phase and number not in skip_phases
+
+        phase_text = f"Starting from phase {min_phase}"
+        if max_phase < math.inf:
+            phase_text += f", ending after phase {max_phase}"
+        if skip_phases:
+            phase_text += f", skipping phases {', '.join(str(x) for x in sorted(skip_phases))}"
+        await self.display(ctx, f"{phase_text} at <t:{int(time.time())}:F>")
+
+        # Stop and backup saves the player data that phase 6 uses, even where it takes no backups (stage, volt).
+        # It is in server_config until phase 4 moves server_config to 0_PREVIOUS
+        if min_phase <= 6 and config.COMMON_WEEKLY_UPDATE_TASKS:
+            redis_data_final = f"{self._server_dir}/server_config/redis_data_final"
+            if min_phase > 4:
+                redis_data_final = f"{self._server_dir}/0_PREVIOUS/server_config/redis_data_final"
+            if not os.path.isdir(redis_data_final):
+                await self.display(ctx, f"ERROR: `{redis_data_final}` doesn't exist. Run `{config.PREFIX}stop and backup` first.")
+                await self.display(ctx, message.author.mention)
+                return
 
         await self.run(ctx, "mkdir -p /home/epic/1_ARCHIVE")
         await self.run(ctx, "mkdir -p /home/epic/0_OLD_BACKUPS")
 
         r = redis.Redis(host="redis", port=6379)
-        if min_phase <= 0:
+        if phase(0):
             r.set('monumenta:automation:weekly_update_common_done', 'False')
             common_done = r.get('monumenta:automation:weekly_update_common_done').decode("utf-8")
             await self.display(ctx, "Marked common update tasks as not done")
@@ -2866,7 +3150,7 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
                 raise Exception(f"Tried to set common_done = False but got {common_done} back!")
 
         # Fail if any shards are still running
-        if min_phase <= 1:
+        if phase(1):
             await self.display(ctx, "Checking that all shards are stopped...")
             shards = await self._k8s.list()
             for shard in [shard for shard in self._shards if shard.replace('_', '') in shards]:
@@ -2876,69 +3160,66 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
                     return
 
         # Sanity check to make sure this script is going to process everything that it needs to
-        if min_phase <= 2:
-            files = os.listdir(self._server_dir)
+        # (listed outside the phase, as phase 4 needs the list too)
+        files = os.listdir(self._server_dir)
+        if phase(2):
             for f in files:
-                if f not in ["server_config", "0_PREVIOUS"] and f not in self._shards:
+                if f not in ["server_config", "0_PREVIOUS"] and f not in self._shards and not f.startswith("0_DELETING_"):
                     await self.display(ctx, f"ERROR: {self._server_dir} directory contains file {f} which will not be processed!")
                     await self.display(ctx, message.author.mention)
                     return
 
         # Delete previous update data and move current data to 0_PREVIOUS
         await self.cd(ctx, self._server_dir)
-        if min_phase <= 3:
-            await self.display(ctx, "Deleting previous update data...")
-            await self.run(ctx, "rm -rf 0_PREVIOUS")
+        if phase(3):
+            await self.delete_leftovers_in_background(ctx, self._server_dir)
+            await self.delete_in_background(ctx, f"{self._server_dir}/0_PREVIOUS")
             await self.run(ctx, "mkdir 0_PREVIOUS")
 
         # Move everything to 0_PREVIOUS except proxies and build
-        if min_phase <= 4:
+        if phase(4):
             await self.display(ctx, "Moving everything except proxies and build to 0_PREVIOUS...")
             for f in files:
-                if f not in ["0_PREVIOUS", "build",] and not f.startswith("bungee") and not f.startswith("velocity"):
+                if f not in ["0_PREVIOUS", "build",] and not f.startswith("bungee") and not f.startswith("velocity") and not f.startswith("0_DELETING_"):
                     await self.run(ctx, f"mv {f} 0_PREVIOUS/")
 
-        if min_phase <= 5:
+        if phase(5):
             await self.display(ctx, "Getting new server config...")
             await self.run(ctx, f"mv /home/epic/5_SCRATCH/tmpreset/TEMPLATE/server_config {self._server_dir}/")
 
-        if min_phase <= 6 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(6) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Copying playerdata...")
             await self.run(ctx, f"mv {self._server_dir}/0_PREVIOUS/server_config/redis_data_final {self._server_dir}/server_config/redis_data_initial")
 
-        if min_phase <= 7 and "purgatory" in self._shards:
+        if phase(7) and "purgatory" in self._shards:
             await self.display(ctx, "Copying purgatory...")
             await self.run(ctx, f"rm -rf {self._shards['purgatory']}")
             await self.run(ctx, f"mv /home/epic/5_SCRATCH/tmpreset/TEMPLATE/purgatory {self._shards['purgatory']}")
 
-        if min_phase <= 8 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(8) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Clearing temporary redis values")
             r.delete('play:zenithcharmdupecheck')
 
-        if min_phase <= 9 and config.COMMON_WEEKLY_UPDATE_TASKS:
-            await self.display(ctx, "Removing tutorial data")
-            await self.run(ctx, os.path.join(_top_level, "rust/bin/redis_remove_data") + " redis://redis/ tutorial:* --confirm")
-
-        if min_phase <= 10 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(9) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Running score changes for players and moving them to spawn...")
             await self.run(ctx, os.path.join(_top_level, "rust/bin/weekly_update_player_scores") + f" {self._server_dir}/server_config/redis_data_initial")
 
-        if min_phase <= 11 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(10) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Running item replacements for players...")
             await self.run(ctx, os.path.join(_top_level, "utility_code/weekly_update_player_data.py") + f" --world {self._server_dir}/server_config/redis_data_initial --datapacks {self._server_dir}/server_config/data/datapacks -j {config.CPU_COUNT}")
 
-        if min_phase <= 12 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(11) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Loading player data back into redis...")
             await self.run(ctx, os.path.join(_top_level, "rust/bin/redis_playerdata_save_load") + f" redis://redis/ play --input {self._server_dir}/server_config/redis_data_initial 1")
 
-        if min_phase <= 13 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(12) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Loading market data back into redis")
             await self.run(ctx, os.path.join(_top_level, "utility_code/market_itemdb_import.py") + f" redis play {self._server_dir}/server_config/redis_data_initial")
 
         ########################################
         # Raffle
 
-        if min_phase <= 14 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(13) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Raffle results:")
             raffle_seed = self.get_raffle_seed()
             if self._rreact["msg_contents"] is not None:
@@ -2952,19 +3233,19 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
         # Raffle
         ########################################
 
-        if min_phase <= 15 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(14) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Refreshing leaderboards")
-            await self.run(ctx, os.path.join(_top_level, "rust/bin/leaderboard_update_redis") + " redis://redis/ play " + os.path.join(_top_level, "leaderboards.yaml"))
+            await self.run(ctx, os.path.join(_top_level, "rust/bin/leaderboard_update_redis") + " redis://redis/ play " + os.path.join(self._server_dir, "server_config/data/scriptedquests/leaderboards"))
 
-        if min_phase <= 16 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(15) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Restarting rabbitmq")
             await self.restart(ctx, "rabbitmq", owner=message)
 
-        if min_phase <= 17 and config.COMMON_WEEKLY_UPDATE_TASKS:
+        if phase(16) and config.COMMON_WEEKLY_UPDATE_TASKS:
             await self.display(ctx, "Marking common tasks as complete")
             r.set('monumenta:automation:weekly_update_common_done', 'True')
 
-        if min_phase <= 18:
+        if phase(17):
             await self.display(ctx, "Waiting for common tasks to complete...")
             while True:
                 common_done = r.get('monumenta:automation:weekly_update_common_done').decode("utf-8")
@@ -2975,17 +3256,21 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
                 # Not done yet, wait a bit before polling
                 await asyncio.sleep(5)
 
-        if min_phase <= 19:
+        if phase(18):
             await self.display(ctx, "Running actual weekly update (this will take a while!)...")
             await self.run(ctx, os.path.join(_top_level, f"utility_code/weekly_update.py --last_week_dir {self._server_dir}/0_PREVIOUS/ --output_dir {self._server_dir}/ --build_template_dir /home/epic/5_SCRATCH/tmpreset/TEMPLATE/ -j {config.CPU_COUNT} " + " ".join(self._shards)))
 
-        if min_phase <= 20:
+        # weekly_update.py was the last use of 0_PREVIOUS
+        if phase(19):
+            await self.delete_in_background(ctx, f"{self._server_dir}/0_PREVIOUS")
+
+        if phase(20):
             await self.display(ctx, "Pruning scores from expired instances...")
             for shard in self._shards:
                 if shard not in ["build",] and not shard.startswith("bungee") and not shard.startswith("velocity"):
                     await self.run(ctx, os.path.join(_top_level, f"utility_code/prune_scores.py -j {config.CPU_COUNT} {self._shards[shard]}"))
 
-        if min_phase <= 21:
+        if phase(21):
             for shard in self._shards:
                 if shard not in ["build",] and not shard.startswith("bungee") and not shard.startswith("velocity"):
                     await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/valley/banned-ips.json {self._shards[shard]}/")
@@ -3010,38 +3295,49 @@ Performs the weekly update on the play server. Requires StopAndBackupAction.'''
                 #   await self.run(ctx, ["perl", "-p", "-i", "-e", "s|enabled: *false|enabled: true|g", f"{self._shards[shard]}/plugins/BungeeDisplay/config.yml"])
 
         await self.cd(ctx, self._server_dir)
-        if min_phase <= 22:
+        if phase(22):
             await self.display(ctx, "Generating per-shard config...")
             await self.run(ctx, os.path.join(_top_level, "utility_code/gen_server_config.py --play " + " ".join(self._shards.keys())))
 
-        if min_phase <= 23:
+        if phase(23):
             await self.display(ctx, "Checking for broken symbolic links...")
-            await self.run(ctx, f"find {self._server_dir} -xtype l", displayOutput=True)
+            await self.run(ctx, ["find", self._server_dir, "-path", f"{self._server_dir.rstrip('/')}/0_DELETING_*", "-prune", "-o", "-xtype", "l", "-print"], displayOutput=True)
 
-        if min_phase <= 24:
-            await self.display(ctx, "Deleting 0_PREVIOUS...")
-            await self.run(ctx, f"rm -rf {self._server_dir}/0_PREVIOUS")
+        # Also used by the backup phase below to find the snapshot to back up from
+        snap = f"weekly_update_{datetime.now().strftime('%Y_%m_%d')}_post"
 
-        if min_phase <= 25:
+        if phase(24):
             if self._zfs_snapshot_manager is None:
                 await self.display(ctx, "**WARNING! Skipping snapshot! No ZFS snapshot manager configured!**")
             else:
                 dataset = f"pool/nfs/play/{self._name}"
-                snap = f"weekly_update_{datetime.now().strftime('%Y_%m_%d')}_post"
                 self._zfs_snapshot_manager.create(dataset, snap)
                 await self.display(ctx, f"Snapshot created: {dataset}@{snap}")
 
-        if min_phase <= 26:
-            # XXX NOTE
-            # This logic is run the same on play/stage/volt/etc
-            # This means that test weekly updates on stage/volt will overwrite real play server backups in 1_ARCHIVE if run on the same day
-            # Because of this, 1_ARCHIVE is deliberately not mounted into stage/volt so as not to damage play server backups, while still actually testing that they run correctly
-            await self.display(ctx, "Backing up post-update artifacts...")
-            await self.cd(ctx, f"{self._server_dir}/..")
-            folder_name = self._server_dir.strip("/").split("/")[-1]
-            await self.run(ctx, ["tar", f"--exclude={folder_name}/0_PREVIOUS", "-I", "pigz --best", "-cf", f"/home/epic/1_ARCHIVE/{folder_name}_post_reset_{datestr()}.tgz", folder_name])
+        # Made from the post-update snapshot, so only where there is one: play. Stage and volt have no snapshot manager,
+        # and 1_ARCHIVE isn't mounted there, so that they can't overwrite play's backups
+        if phase(25) and self._zfs_snapshot_manager is not None:
+            if self._post_update_backup_task is not None and not self._post_update_backup_task.done():
+                raise Exception("The previous post-update backup is still running; wait for it to finish, then resume at this phase")
 
-        if min_phase <= 27 and config.COMMON_WEEKLY_UPDATE_TASKS:
+            folder_name = self._server_dir.strip("/").split("/")[-1]
+            backup_path = f"/home/epic/1_ARCHIVE/{folder_name}_post_reset_{datestr()}.tgz"
+            snapshot_dir = f"{self._server_dir}/.zfs/snapshot/{snap}"
+
+            # The snapshot manager may take a few seconds to create the snapshot after being asked
+            for _ in range(30):
+                if os.path.isdir(snapshot_dir):
+                    break
+                await asyncio.sleep(1)
+            else:
+                raise Exception(f"The post-update snapshot {snapshot_dir} didn't appear within 30 seconds")
+
+            # Nothing can change underneath a snapshot, so this backup doesn't need to hold up starting
+            # the shards back up - run it in the background and report when it finishes
+            await self.display(ctx, f"Backing up post-update artifacts from snapshot `{snap}` in the background...")
+            self._post_update_backup_task = asyncio.create_task(self.backup_snapshot_task(ctx, snapshot_dir, folder_name, backup_path))
+
+        if phase(26) and config.COMMON_WEEKLY_UPDATE_TASKS:
             # Exports the items in the loot tables for the wiki/compendium and the refined creative inventory mod
             await self.display(ctx, "Exporting loot table items...")
             items_export_dir = f"{self._server_dir}/server_config/data/items"
@@ -3061,7 +3357,6 @@ Archives the previous stage server contents under 0_PREVIOUS '''
             raise Exception("WARNING: bot doesn't have stage source, aborting")
 
         log_level = config.RABBITMQ.get("log_level", 20)
-        play_broker = SocketManager("rabbitmq.play", "stagebot", callback=None, log_level=log_level)
 
         # Stop all shards belonging to this bot instance
         # This will fail if there's a lockout in place, so do this at the beginning
@@ -3083,28 +3378,26 @@ Archives the previous stage server contents under 0_PREVIOUS '''
 
         await asyncio.sleep(15)
 
-        port = 1111
-        for server_name in config.STAGE_SOURCE:
-            server_section = config.STAGE_SOURCE[server_name]
-            stage_msg = {
-                "shards": server_section["shards"],
-                "address": f"{config.RABBITMQ['name']}.{config.K8S_NAMESPACE}",
-                "port": port,
-            }
-            await self.display(ctx, f"Sending request to {server_section['queue_name']} with config {pformat(stage_msg)}")
-            play_broker.send_packet(server_section["queue_name"], "Monumenta.Automation.stage", stage_msg)
-            port += 1
+        async with SocketManager("rabbitmq.play", "stagebot", callback=None, log_level=log_level) as play_broker:
+            port = 1111
+            for server_name in config.STAGE_SOURCE:
+                server_section = config.STAGE_SOURCE[server_name]
+                stage_msg = {
+                    "shards": server_section["shards"],
+                    "address": f"{config.RABBITMQ['name']}.{config.K8S_NAMESPACE}",
+                    "port": port,
+                }
+                await self.display(ctx, f"Sending request to {server_section['queue_name']} with config {pformat(stage_msg)}")
+                await play_broker.send_packet_async(server_section["queue_name"], "Monumenta.Automation.stage", stage_msg)
+                port += 1
 
         await self.display(ctx, "Finished launching copy tasks, waiting for them to complete. This will take a while...")
         for task in tasks:
             await task
 
         # Delete and re-create the 0_PREVIOUS directory
-        await self.display(ctx, "Removing previous 0_PREVIOUS directories")
-        for shard in self._shards:
-            await self.run(ctx, f"rm -rf {self._server_dir}/0_PREVIOUS")
-        for shard in self._shards:
-            await self.run(ctx, f"mkdir -p {self._server_dir}/0_PREVIOUS")
+        await self.delete_in_background(ctx, f"{self._server_dir}/0_PREVIOUS")
+        await self.run(ctx, f"mkdir -p {self._server_dir}/0_PREVIOUS")
 
         # Move the server_config directory to previous
         await self.run(ctx, f"mv {self._server_dir}/server_config {self._server_dir}/0_PREVIOUS/", ret=None, suppressStdErr=True)
@@ -3346,39 +3639,48 @@ Syntax:
 
         for shard in replace_shards:
             if shard == "structures":
-                base_backup_name = f"/home/epic/0_OLD_BACKUPS/0_AUTOMATED_REPLACEMENTS/structures_pre_entity_loot_updates_{datestr()}"
-
-                await self.display(ctx, "Running replacements on structures")
-                await self.cd(ctx, "/home/epic/project_epic/server_config/data")
-                await self.run(ctx, ["tar", "-I", "pigz --best", "-cf", f"{base_backup_name}.tgz", "structures"])
-                await self.cd(ctx, "/home/epic/project_epic/server_config/data")
-                await self.run(ctx, os.path.join(_top_level, "utility_code/replace_items.py --schematics structures --structures generated"), displayOutput=True)
-                await self.cd(ctx, "/home/epic/project_epic/server_config/data")
-                await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_mobs.py --schematics structures --structures generated --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json --logfile {base_backup_name}_mobs.yml"), displayOutput=True)
-
+                await self.replace_structures(ctx)
             else:
-                base_backup_name = f"/home/epic/0_OLD_BACKUPS/0_AUTOMATED_REPLACEMENTS/{shard}_pre_entity_loot_updates_{datestr()}"
-
-                if do_prune:
-                    await self.display(ctx, f"Running replacements and pruning world regions on shard {shard}")
-                else:
-                    await self.display(ctx, f"Running replacements on shard {shard}")
                 await self.stop(ctx, shard, owner=owner)
-                await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
-                await self.run(ctx, ["tar", f"--exclude={shard}/logs", f"--exclude={shard}/plugins", f"--exclude={shard}/cache", "-I", "pigz --best", "-cf", f"{base_backup_name}.tgz", shard])
-                if do_prune:
-                    await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
-                    await self.run(ctx, os.path.join(_top_level, f"utility_code/prune_empty_regions.py {shard}"))
-                    await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up - change again in case something else changed bot's directory
-                    await self.run(ctx, os.path.join(_top_level, f"utility_code/prune_empty_chunks.py {shard}"))
-                await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
-                await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_items.py --worlds {shard}"), displayOutput=True)
-                await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
-                await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_mobs.py --worlds {shard} --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json --logfile {base_backup_name}_mobs.yml"), displayOutput=True)
+                await self.replace_stopped_shard(ctx, shard, do_prune=do_prune)
                 await self.start(ctx, shard, owner=owner)
 
         if mention is not None:
             await self.display(ctx, mention)
+
+    async def replace_structures(self, ctx: discord.ext.commands.Context):
+        """Backs up the structures folder of the data repo, then runs item and mob replacements on it"""
+        base_backup_name = f"/home/epic/0_OLD_BACKUPS/0_AUTOMATED_REPLACEMENTS/structures_pre_entity_loot_updates_{datestr()}"
+
+        await self.display(ctx, "Running replacements on structures")
+        await self.cd(ctx, "/home/epic/project_epic/server_config/data")
+        await self.run(ctx, ["tar", "-I", "pigz --best", "-cf", f"{base_backup_name}.tgz", "structures"])
+        await self.cd(ctx, "/home/epic/project_epic/server_config/data")
+        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_items.py -j {config.CPU_COUNT} --schematics structures --structures generated"))
+        await self.cd(ctx, "/home/epic/project_epic/server_config/data")
+        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_mobs.py -j {config.CPU_COUNT} --schematics structures --structures generated --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json --logfile {base_backup_name}_mobs.yml"), displayOutput=True)
+
+    async def replace_stopped_shard(self, ctx: discord.ext.commands.Context, shard, do_prune=False):
+        """Backs up a shard, then runs item and mob replacements on it, pruning empty regions and chunks first if do_prune
+
+The shard must already be stopped; the caller starts it again"""
+        base_backup_name = f"/home/epic/0_OLD_BACKUPS/0_AUTOMATED_REPLACEMENTS/{shard}_pre_entity_loot_updates_{datestr()}"
+
+        if do_prune:
+            await self.display(ctx, f"Running replacements and pruning world regions on shard {shard}")
+        else:
+            await self.display(ctx, f"Running replacements on shard {shard}")
+        await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
+        await self.run(ctx, ["tar", f"--exclude={shard}/logs", f"--exclude={shard}/plugins", f"--exclude={shard}/cache", "-I", "pigz --best", "-cf", f"{base_backup_name}.tgz", shard])
+        if do_prune:
+            await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
+            await self.run(ctx, os.path.join(_top_level, f"utility_code/prune_empty_regions.py {shard}"))
+            await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up - change again in case something else changed bot's directory
+            await self.run(ctx, os.path.join(_top_level, f"utility_code/prune_empty_chunks.py -j {config.CPU_COUNT} {shard}"))
+        await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
+        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_items.py -j {config.CPU_COUNT} --worlds {shard}"))
+        await self.cd(ctx, os.path.dirname(self._shards[shard].rstrip('/'))) # One level up
+        await self.run(ctx, os.path.join(_top_level, f"utility_code/replace_mobs.py -j {config.CPU_COUNT} --worlds {shard} --library-of-souls /home/epic/project_epic/server_config/data/plugins/all/LibraryOfSouls/souls_database.json --logfile {base_backup_name}_mobs.yml"), displayOutput=True)
 
     async def action_find_loot_problems(self, ctx: discord.ext.commands.Context, _, __: discord.Message):
         '''Finds loot table problems
@@ -3431,7 +3733,7 @@ Syntax:
             return
 
         shard = commandArgs[0]
-        if shard not in commandArgs:
+        if shard not in self._shards:
             await self.display(ctx, f"The shard {shard} is not known by this bot.")
             return
 
@@ -3501,7 +3803,7 @@ Syntax:
             commandArgs = commandArgs[1:]
 
         await self.display(ctx, f"Broadcasting command {commandArgs!r} to all servers")
-        self.broadcast_command(commandArgs, server_type=None)
+        await self.broadcast_command(commandArgs, server_type=None)
 
     async def action_broadcastbungeecommand(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''Sends a command to all bungeecord instances
@@ -3512,7 +3814,7 @@ Syntax:
             commandArgs = commandArgs[1:]
 
         await self.display(ctx, f"Broadcasting command {commandArgs!r} to all bungee servers")
-        self.broadcast_command(commandArgs, server_type="bungee")
+        await self.broadcast_command(commandArgs, server_type="bungee")
 
     async def action_broadcastminecraftcommand(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''Sends a command to all minecraft instances
@@ -3523,7 +3825,7 @@ Syntax:
             commandArgs = commandArgs[1:]
 
         await self.display(ctx, f"Broadcasting command {commandArgs!r} to all minecraft servers")
-        self.broadcast_command(commandArgs)
+        await self.broadcast_command(commandArgs)
 
     async def action_broadcastproxycommand(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''Sends a command to all proxy instances
@@ -3534,7 +3836,7 @@ Syntax:
             commandArgs = commandArgs[1:]
 
         await self.display(ctx, f"Broadcasting command {commandArgs!r} to all proxy servers")
-        self.broadcast_command(commandArgs, server_type="proxy")
+        await self.broadcast_command(commandArgs, server_type="proxy")
 
 
     async def action_deop(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
@@ -3545,7 +3847,7 @@ Syntax:
         commandArgs = "deop " + playerArg
 
         await self.display(ctx, f"Broadcasting command {commandArgs!r} to all servers")
-        self.broadcast_command(commandArgs, server_type=None)
+        await self.broadcast_command(commandArgs, server_type=None)
 
 
     async def action_op(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
@@ -3556,7 +3858,7 @@ Syntax:
         commandArgs = "op " + playerArg
 
         await self.display(ctx, f"Broadcasting command {commandArgs!r} to all servers")
-        self.broadcast_command(commandArgs, server_type=None)
+        await self.broadcast_command(commandArgs, server_type=None)
 
 
     async def action_sendcommand(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
@@ -3597,7 +3899,7 @@ Examples:
 
         await self.display(ctx, f"Broadcasting command {shard_cmd!r} to {shards!r}")
         for shard in shards:
-            self.broadcast_command(shard_cmd, shard=shard)
+            await self.broadcast_command(shard_cmd, shard=shard)
         await self.display(ctx, "Done!")
 
 

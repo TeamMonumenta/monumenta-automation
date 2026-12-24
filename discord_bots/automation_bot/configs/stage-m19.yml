@@ -1,0 +1,147 @@
+prefix: '~'
+
+rabbitmq:
+    host: "rabbitmq"
+    # What name the bot will connect to the socket with. Must be the kubernetes deployment name of this bot
+    name: "automation-bot-m19"
+    # Whether the queue will persist when the connection is closed
+    durable: True
+    # Whether this queue will be able to receive messages or not
+    process_messages: True
+    # Whether to track heartbeats from other servers
+    track_heartbeats: True
+    # Messages greater than this will be logged to stdout
+    # Levels - from https://docs.python.org/3/library/logging.html#levels
+    log_level: 20
+
+k8s_namespace: "stage"
+
+reactions_enabled: False
+
+ignored_reaction_channels:
+    # rules - doesn't actually matter, just a placeholder for stage bot
+    - 704049401588613161
+
+channels:
+    # stage-bot (dev discord)
+    - 673309184564920347
+
+server_dir: /home/epic/stage/m19
+
+cpu_count: 6
+
+stage_source:
+    m19:
+        queue_name: automation-bot-m19
+        shards:
+            - server_config
+            - velocity-19
+
+common_weekly_update_tasks: false
+
+shards:
+    velocity-19: /home/epic/stage/m19/velocity-19/
+
+heartbeat_free_shards:
+    - purgatory
+
+commands:
+    - apply stage bundle
+    - debug
+    - fetch update bundle
+    - gen server config
+    - help
+    - list bots
+    - restart
+    - select
+    - stage
+    - start
+    - stop
+    - stop and backup
+    - test
+    - testpriv
+    - testunpriv
+    - update avatar
+    - verbose
+    - weekly update
+
+permissions:
+    users:
+        302298391969267712: {"name": "Combustible", "rights": [ "@root" ]}
+        228226807353180162: {"name": "NickNackGus", "rights": [ "@root" ]}
+        225791510636003329: {"name": "Crondis",     "rights": [ "@root" ]}
+        257887001834029056: {"name": "rayman520",   "rights": [ "@root" ]}
+        192645668592943104: {"name": "Njol",        "rights": [ "@root" ]}
+        222170304577929218: {"name": "U5B_",        "rights": [ "@root" ]}
+        503202330284392452: {"name": "Floweynt",    "rights": [ "@root" ]}
+        301924109007454217: {"name": "shotoh",      "rights": [ "@root" ]}
+
+    groups_by_role:
+        # Team Monumenta (Private discord)
+        341032989787947008: "@team monumenta"
+        # Intern (Private discord)
+        390269554657460226: "@intern"
+        # Moderator (Private discord)
+        824391828836450345: "@moderator"
+        # Beta Tester (Private discord)
+        824393198554054686: "@beta tester"
+
+    groups:
+        "@root":
+            - "+*"
+            - "-testunpriv"
+        "@team monumenta":
+            - "@intern"
+        "@intern":
+            - "@moderator"
+            - "+apply stage bundle"
+            - "+debug"
+            - "+fetch update bundle"
+            - "+gen server config"
+            - "+get errors"
+            - "+stage"
+            - "+stop and backup"
+            - "+weekly update"
+        "@moderator":
+            - "@beta tester"
+            - "+broadcastcommand"
+            - "+broadcastminecraftcommand"
+            - "+broadcastproxycommand"
+            - "+sendcommand"
+            - "+get score"
+            - "+list bots"
+            - "+badname"
+            - "+lockout check *"
+            - "+lockout check"
+            - "+lockout claim"
+            - "+lockout clear"
+            - "+lockout"
+            - "+player find"
+            - "+player rollback"
+            - "+player account transfer"
+            - "+player shard"
+            - "+player wipe"
+            - "+remind"
+            - "+restart"
+            - "+set score"
+            - "+start"
+            - "+stop at"
+            - "+stop"
+            - "+test"
+            - "+testpriv"
+            - "+verbose"
+            - "+view scores"
+        "@beta tester":
+            - "@everyone"
+            - "+broadcastcommand deop"
+            - "+broadcastcommand op"
+            - "+deop"
+            - "+op"
+            - "+player shard transfer"
+            - "+player transfer"
+            - "+list shards"
+        "@everyone":
+            - "+select"
+            - "+help"
+            - "+get timestamp"
+            - "+remind me"

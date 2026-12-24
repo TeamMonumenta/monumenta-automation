@@ -22,6 +22,8 @@ kind: Deployment
 metadata:
   name: redisbackup
   namespace: play
+  labels:
+    app: redisbackup
 spec:
   selector:
     matchLabels:
@@ -33,6 +35,7 @@ spec:
       labels:
         app: redisbackup
     spec:
+      priorityClassName: monumenta-play-backup
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -42,6 +45,8 @@ spec:
                 operator: In
                 values:
                 - monumenta-17
+      # Redis saves everything to disk when it stops, over a minute for play's
+      terminationGracePeriodSeconds: 300
       containers:
       - image: redis:7.4.6
         name: redis

@@ -1,5 +1,4 @@
 agent: true
-tunnel: false
 upgradeCompatibility: "1.18"
 
 # ----  Verify this is correct! ----
@@ -13,7 +12,16 @@ bpf:
   masquerade: true
   distributedLRU:
     enabled: true
-  mapDynamicSizeRatio: 0.08
+  # Connection tracking and NAT maps are allocated in full when the agent starts, whatever the load, and the
+  # memory is charged to the agent. Sized by entries so that it is the same on every node: a ratio is taken of
+  # total RAM, hugepages included. distributedLRU splits each map between the CPUs, so leave plenty of room.
+  # The sizes have to be multiples of every node's CPU thread count (64, 48 and 12, so multiples of 192), or Cilium
+  # 1.18 keeps replacing the maps. A full map drops connections. Changing a size recreates the map, which drops
+  # every open connection.
+  ctTcpMax: 1056768
+  ctAnyMax: 528384
+  natMax: 528384
+  neighMax: 132096
 ipv6:
   enabled: true
 ipv4:
@@ -37,11 +45,28 @@ hubble:
       - flow
       - port-distribution
       - icmp
+# No memory limit: hitting it while the maps are allocated would break the node's network
+resources:
+  requests:
+    cpu: 100m
+    memory: 1536Mi
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 1
 prometheus:
   enabled: true
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: kube-prometheus-stack # Prometheus only picks up monitors with this label
 operator:
   prometheus:
     enabled: true
+    serviceMonitor:
+      enabled: true
+      labels:
+        release: kube-prometheus-stack
 nodePort:
   # range: "3300,32000"
   range: "30000,32767"

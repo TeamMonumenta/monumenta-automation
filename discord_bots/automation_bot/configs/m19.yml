@@ -1,0 +1,120 @@
+prefix: '~'
+
+zfs_snapshot_manager:
+    host: "zfs-snapshot-manager-m19.kube-system"
+    port: 8080
+rabbitmq:
+    host: "rabbitmq"
+    # What name the bot will connect to the socket with. Must be the kubernetes deployment name of this bot
+    name: "automation-bot-m19"
+    # Whether the queue will persist when the connection is closed
+    durable: True
+    # Whether this queue will be able to receive messages or not
+    process_messages: True
+    # Whether to track heartbeats from other servers
+    track_heartbeats: True
+    # Messages greater than this will be logged to stdout
+    # Levels - from https://docs.python.org/3/library/logging.html#levels
+    log_level: 20
+
+    # Where to post "got stage request messages"
+    # Required for ~stage to pull data from this bot
+    stage_notify_channel: 467361088460029954
+
+k8s_namespace: "play"
+
+reactions_enabled: False
+
+# NOTE: If enabling reactions, sync this list!
+ignored_reaction_channels:
+    # rules
+    - 704049401588613161
+
+no_ready_message_channels:
+    # weekly-update-bot (public discord, publicly visible, used for weekly update)
+    - 486019840134610965
+
+channels:
+    # moderation-bot (public discord, moderators only)
+    - 467361088460029954
+    # devop-bot (public discord, moderators + TE only)
+    - 1512882386508058825
+    # weekly-update-bot (public discord, publicly visible, used for weekly update)
+    - 486019840134610965
+
+cpu_count: -1
+
+server_dir: /home/epic/play/m19
+
+common_weekly_update_tasks: False
+
+shards:
+    ring-10: /home/epic/play/m19/ring-10/
+    velocity-19: /home/epic/play/m19/velocity-19/
+
+heartbeat_free_shards:
+    - purgatory
+
+commands:
+    - fetch update bundle
+    - gen server config
+    - help
+    - list bots
+    - restart
+    - select
+    - start
+    - stop
+    - stop and backup
+    - test
+    - testpriv
+    - testunpriv
+    - update avatar
+    - verbose
+    - weekly update
+
+permissions:
+    users:
+        302298391969267712: {"name": "Combustible", "rights": [ "@root" ]}
+        228226807353180162: {"name": "NickNackGus", "rights": [ "@root" ]}
+        225791510636003329: {"name": "Crondis",     "rights": [ "@root" ]}
+        222170304577929218: {"name": "U5B",         "rights": [ "@root" ]}
+        117818457462013955: {"name": "Zig",         "rights": [ "@root" ]}
+        503202330284392452: {"name": "Floweynt",    "rights": [ "@root" ]}
+        301924109007454217: {"name": "shotoh",      "rights": [ "@root" ]}
+
+    groups_by_role:
+        # Team Monumenta (Public discord)
+        313066719365300264: "@team monumenta"
+        # Intern (Private discord)
+        390269554657460226: "@intern"
+        # Moderator (Public)
+        313067199579422722: "@moderator"
+        # Dev Op (Public)
+        1514416872408350740: "@dev op"
+        # Leads (Public)
+        541004457257861131: "@dev op"
+
+    groups:
+        "@root":
+            - "+*"
+            - "-testunpriv"
+        "@moderator":
+            - "@dev op"
+            - "+verbose"
+        "@dev op":
+            - "@team monumenta"
+        "@team monumenta":
+            - "@everyone"
+            - "+list bots"
+            - "+restart"
+            - "+select"
+            - "+set score"
+            - "+start"
+            - "+stop"
+            - "+test"
+            - "+testpriv"
+            - "+view scores"
+        "@everyone":
+            - "+help"
+        "@restricted":
+            - "-*"

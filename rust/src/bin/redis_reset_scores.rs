@@ -28,14 +28,27 @@ fn main() -> anyhow::Result<()> {
     let client = redis::Client::open("redis://127.0.0.1/")?;
     let mut con: redis::Connection = client.get_connection()?;
 
-    for (_, player) in Player::get_redis_players(&domain, &mut con)?.iter_mut() {
-        player.load_redis(&domain, &mut con)?;
+    let mut failed: usize = 0;
+    for uuid in Player::scan_redis_uuids(&domain, &client)? {
+        let mut player = Player::new(uuid?);
+        if let Err(err) = player.load_redis(&domain, &mut con) {
+            eprintln!("{}", err);
+            failed += 1;
+            continue;
+        }
         if let Some(scores) = &mut player.scores {
             scores.insert(objective.to_string(), 0);
             player.update_history(&format!("Reset scores for {}", &objective));
-            player.save_redis(&domain, &mut con)?;
+            if let Err(err) = player.save_redis(&domain, &mut con) {
+                eprintln!("Failed to save {}: {}", player.uuid, err);
+                failed += 1;
+                continue;
+            }
         }
         println!("{}", player);
+    }
+    if failed > 0 {
+        eprintln!("{} players failed", failed);
     }
 
     Ok(())

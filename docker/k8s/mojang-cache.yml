@@ -1,0 +1,173 @@
+# Per-node cache in front of Mojang's session server, for player profile (skin) lookups.
+#
+# Shards point authlib at it with
+#   -Dminecraft.api.session.host=http://mojang-cache.default.svc.cluster.local:8080
+#   -Dminecraft.api.services.host=https://api.minecraftservices.com
+# (authlib ignores the override unless both are set). The shard helm chart adds these from
+# mojangSessionHost in values.yaml. Mojang rate-limits per IP and each node
+# leaves through its own IP, so there is one instance per node (DaemonSet) and the Service only
+# ever routes to the instance on the caller's own node (internalTrafficPolicy: Local). Instances
+# share nothing.
+#
+# Two server blocks: the outer one (8080) caches; cache misses and refreshes go to the inner one
+# (127.0.0.1:8081), whose limit_req paces what reaches Mojang and refuses the excess at once with
+# a 429. The outer block serves the cached entry, even an expired one, when the refresh is
+# refused or fails. The cache is in an in-memory emptyDir, so a new pod starts empty.
+#
+# nginx doesn't see ConfigMap changes until the pods are restarted, which also empties the cache:
+#   kubectl apply -f mojang-cache.yml && kubectl -n default rollout restart ds/mojang-cache
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mojang-cache
+  namespace: default
+data:
+  nginx.conf: |
+    worker_processes 2;
+    error_log /dev/stderr notice;
+    pid /tmp/nginx.pid;
+    events { worker_connections 1024; }
+
+    http {
+      # Pod DNS. Mojang is behind Azure Front Door, whose addresses change; "resolve" below
+      # re-resolves it instead of keeping the address from startup.
+      resolver kube-dns.kube-system.svc.cluster.local valid=60s ipv6=off;
+
+      log_format cache '$time_iso8601 $status $upstream_cache_status up=$upstream_status '
+                       'rl=$upstream_http_x_minecraft_rate_limit_result t=$request_time $request_uri';
+      access_log /dev/stdout cache;
+
+      proxy_cache_path /cache levels=1:2 keys_zone=profiles:16m max_size=128m inactive=7d use_temp_path=off;
+      limit_req_zone $server_name zone=mojang:1m rate=75r/m;   # with burst 40: at most ~190 per 2 min (Mojang allows ~200)
+
+      upstream mojang_session {
+        zone mojang_session 64k;
+        server sessionserver.mojang.com:443 resolve max_fails=0;
+        keepalive 4;
+      }
+
+      # Outer: what shards talk to.
+      server {
+        listen 8080;
+        server_name cache;
+
+        location = /healthz { access_log off; return 200 "ok\n"; }
+
+        location /session/minecraft/profile/ {
+          proxy_pass http://127.0.0.1:8081;
+          proxy_cache profiles;
+          proxy_cache_key $request_uri;
+          proxy_ignore_headers Cache-Control Expires Set-Cookie;   # Mojang sends max-age=20
+          proxy_cache_valid 200 204 404 24h;
+          proxy_cache_use_stale error timeout updating http_429 http_500 http_502 http_503 http_504;
+          proxy_cache_background_update on;
+          proxy_cache_lock on;
+          proxy_cache_lock_timeout 4s;
+          proxy_cache_lock_age 4s;
+          proxy_read_timeout 4s;
+          add_header X-Cache-Status $upstream_cache_status always;
+        }
+
+        # Anything else on the session host: passed through uncached, still paced.
+        location / {
+          proxy_pass http://127.0.0.1:8081;
+          proxy_read_timeout 4s;
+        }
+      }
+
+      # Inner: pacing, then Mojang. Only cache misses and refreshes get here.
+      server {
+        listen 127.0.0.1:8081;
+        server_name upstream;
+
+        limit_req zone=mojang burst=40 nodelay;
+        limit_req_status 429;
+        limit_req_log_level info;     # each refusal is in the access log already; the default (error) floods error_log
+        error_page 429 = @refused;
+
+        location / {
+          proxy_pass https://mojang_session;
+          proxy_http_version 1.1;
+          proxy_set_header Connection "";
+          proxy_set_header Host sessionserver.mojang.com;
+          proxy_ssl_server_name on;
+          proxy_ssl_name sessionserver.mojang.com;
+          proxy_ssl_verify on;
+          proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+          proxy_ssl_verify_depth 4;     # Mojang's chain is 4 deep; nginx's default of 1 fails
+          proxy_next_upstream off;      # a retry would reach Mojang without passing limit_req again
+          proxy_connect_timeout 1500ms; # with the read timeout, under the outer block's 4s
+          proxy_read_timeout 2500ms;
+        }
+
+        location @refused {
+          default_type application/json;
+          return 429 '{"error":"TooManyRequests","errorMessage":"mojang-cache: refused to protect the rate limit"}';
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: mojang-cache
+  namespace: default
+  labels:
+    app: mojang-cache
+spec:
+  selector:
+    matchLabels:
+      app: mojang-cache
+  updateStrategy:
+    # Start the new pod before stopping the old one: with internalTrafficPolicy Local a node's
+    # shards have no other instance to fall back to during the switch.
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  template:
+    metadata:
+      labels:
+        app: mojang-cache
+    spec:
+      # Play shards depend on it, and with internalTrafficPolicy Local there is no other instance
+      # to fall back to, so it must not be preempted by shards.
+      priorityClassName: monumenta-play
+      containers:
+      - name: nginx
+        image: nginx:1.30.9-alpine
+        command: ["nginx", "-g", "daemon off;", "-c", "/etc/nginx-cache/nginx.conf"]
+        ports:
+        - containerPort: 8080
+          name: http
+        lifecycle:
+          # Keep serving until the Service has stopped routing here (the new pod is already up).
+          preStop: { sleep: { seconds: 5 } }
+        readinessProbe:
+          httpGet: { path: /healthz, port: 8080 }
+          periodSeconds: 10
+        livenessProbe:
+          httpGet: { path: /healthz, port: 8080 }
+          periodSeconds: 30
+        resources:
+          requests: { cpu: 50m, memory: 320Mi }
+          limits: { cpu: "1", memory: 320Mi }
+        volumeMounts:
+        - { name: config, mountPath: /etc/nginx-cache, readOnly: true }
+        - { name: cache, mountPath: /cache }
+      volumes:
+      - name: config
+        configMap: { name: mojang-cache }
+      - name: cache
+        emptyDir: { medium: Memory, sizeLimit: 192Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mojang-cache
+  namespace: default
+spec:
+  selector:
+    app: mojang-cache
+  internalTrafficPolicy: Local
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080

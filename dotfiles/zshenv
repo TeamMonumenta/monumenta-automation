@@ -1,0 +1,6 @@
+# Read by every zsh, interactive or not (ssh host cmd, scripts), so PATH is set here.
+# Linked from ~/.zshenv by dotfiles/install.sh.
+[[ -r "$HOME/.cargo/env" ]] && source "$HOME/.cargo/env"
+typeset -U path
+path=("$HOME/bin" "$HOME/.local/bin" $path)
+export PATH

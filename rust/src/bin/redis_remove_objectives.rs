@@ -50,19 +50,32 @@ fn main() -> anyhow::Result<()> {
     println!("Removing objectives...");
 
     let mut num_players = 0;
-    for (_, player) in Player::get_redis_players(&domain, &mut con)?.iter_mut() {
-        player.load_redis(&domain, &mut con)?;
+    let mut failed: usize = 0;
+    for uuid in Player::scan_redis_uuids(&domain, &client)? {
+        let mut player = Player::new(uuid?);
+        if let Err(err) = player.load_redis(&domain, &mut con) {
+            eprintln!("{}", err);
+            failed += 1;
+            continue;
+        }
         if let Some(scores) = &mut player.scores {
             for objective in &objectives {
                 scores.remove(objective);
             }
             player.update_history(&format!("Removed {} scoreboard objectives", objectives.len()));
-            player.save_redis(&domain, &mut con)?;
+            if let Err(err) = player.save_redis(&domain, &mut con) {
+                eprintln!("Failed to save {}: {}", player.uuid, err);
+                failed += 1;
+                continue;
+            }
             num_players += 1;
         }
     }
 
     println!("Removed {} objectives from {} players", objectives.len(), num_players);
+    if failed > 0 {
+        eprintln!("{} players failed", failed);
+    }
 
     Ok(())
 }

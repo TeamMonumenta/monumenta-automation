@@ -1,4 +1,4 @@
-use monumenta::player::Player;
+use monumenta::{leaderboards, player::Player};
 
 use log::warn;
 use redis::Commands;
@@ -8,7 +8,7 @@ use uuid::Uuid;
 use std::env;
 
 fn usage() {
-    println!("Usage: leaderboard_update_redis 'redis://127.0.0.1/' <domain> leaderboards.yaml");
+    println!("Usage: leaderboard_update_redis 'redis://127.0.0.1/' <domain> <lb-config-dir>");
 }
 
 fn update_player_leaderboards(
@@ -55,10 +55,12 @@ fn main() -> anyhow::Result<()> {
 
     let domain = args.remove(0);
 
-    // Get and read leaderboards yaml
-    let leaderboards = args.remove(0);
-    let leaderboards = std::fs::File::open(leaderboards)?;
-    let leaderboards: Vec<String> = serde_norway::from_reader(leaderboards)?;
+    // Get and read leaderboard config files
+    let leaderboard_config_dir = args.remove(0);
+    let leaderboards: Vec<String> = leaderboards::load_configs(&leaderboard_config_dir)?
+        .into_iter()
+        .map(|cfg| cfg.objective)
+        .collect();
 
     println!("Updating leaderboards:");
     for leaderboard in leaderboards.iter() {
@@ -75,10 +77,17 @@ fn main() -> anyhow::Result<()> {
 
     /* Add all current non-zero player scores to the leaderboards */
     println!("\nUpdating player scores on leaderboards...");
-    for (uuid, player) in Player::get_redis_players(&domain, &mut con)?.iter_mut() {
-        if let Err(err) = update_player_leaderboards(uuid, player, &leaderboards, &mut con, &domain) {
+    let mut failed: usize = 0;
+    for uuid in Player::scan_redis_uuids(&domain, &client)? {
+        let uuid = uuid?;
+        let mut player = Player::new(uuid);
+        if let Err(err) = update_player_leaderboards(&uuid, &mut player, &leaderboards, &mut con, &domain) {
             warn!("Player {} failed - their leaderboards will not be updated: {}", uuid, err);
+            failed += 1;
         }
+    }
+    if failed > 0 {
+        eprintln!("{} players failed", failed);
     }
 
     println!("\nDone.");

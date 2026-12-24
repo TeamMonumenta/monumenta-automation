@@ -49,6 +49,7 @@ spec:
       labels:
         app: automation-bot-m17
     spec:
+      priorityClassName: monumenta-volt
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -100,6 +101,8 @@ spec:
         volumeMounts:
         - name: nfs-data
           mountPath: /home/epic/volt/m17
+          # So that ZFS snapshots, which the host mounts under .zfs/snapshot when they're first read, show up in here too
+          mountPropagation: HostToContainer
           # XXX NOTE
           # 1_ARCHIVE is deliberately not mounted into stage/volt automation bot
           # This is because part of running weekly test updates there is generating backup files

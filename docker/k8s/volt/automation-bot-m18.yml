@@ -52,6 +52,7 @@ spec:
       labels:
         app: automation-bot-m18
     spec:
+      priorityClassName: monumenta-volt
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -107,6 +108,8 @@ spec:
         volumeMounts:
         - name: nfs-data
           mountPath: /home/epic/volt/m18
+          # So that ZFS snapshots, which the host mounts under .zfs/snapshot when they're first read, show up in here too
+          mountPropagation: HostToContainer
         - name: nfs-redis
           mountPath: /home/epic/volt/redis
           # XXX NOTE

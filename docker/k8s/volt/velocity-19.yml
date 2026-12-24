@@ -1,0 +1,127 @@
+# Service / internal network ports
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: velocity-19
+  namespace: volt
+  labels:
+    app: velocity-19
+    k8s-app: monumenta-metrics
+spec:
+  type: ClusterIP
+  selector:
+    app: velocity-19
+  ports:
+  - name: monumenta-socket
+    port: 9576
+    targetPort: 9576
+  - name: metrics
+    port: 9225
+    targetPort: 9225
+
+---
+
+# Deployment / the actual running application
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: velocity-19
+  namespace: volt
+  labels:
+    app: velocity-19
+spec:
+  strategy:
+    type: Recreate
+  replicas: 0
+  selector:
+    matchLabels:
+      app: velocity-19
+  template:
+    metadata:
+      labels:
+        app: velocity-19
+    spec:
+      priorityClassName: monumenta-volt
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                - monumenta-19
+      volumes:
+        - name: nfs-volume
+          hostPath:
+            type: Directory
+            path: /nfs/volt/m19
+      containers:
+      - name: velocity-19
+        image: ghcr.io/teammonumenta/monumenta-automation/monumenta-java-shard-25
+        tty: true
+        stdin: true
+        ports:
+        # Primary Minecraft port
+        - containerPort: 25566
+          hostPort: 9012
+          # hostIP: "15.235.164.176" # The node's external facing IP address
+        - containerPort: 9225
+        env:
+        - name: "JAVA_MEM"
+          value: "256M"
+        - name: "JAVA_CODE_CACHE"
+          value: "64M"
+        - name: "JAVA_META_MEM"
+          value: "128M"
+        - name: "JAVA_JAR"
+          value: "velocity.jar"
+        - name: "SERVER_DIR"
+          value: "/home/epic/volt/m19/velocity-19"
+        - name: "JAVA_LARGE_PAGES"
+          value: "yes"
+        - name: "MONUMENTA_WHITELIST"
+          value: monumenta.whitelist.beta
+        - name: "NETWORK_RELAY_NAME"
+          value: velocity-19
+        - name: "EXCEPTLOG_INGEST_URL"
+          value: "http://exception-logger.volt/ingest"
+        - name: "EXCEPTLOG_SERVER_NAME"
+          value: velocity-19
+        - name: "EXCEPTLOG_INGEST_TOKEN"
+          valueFrom:
+            secretKeyRef:
+              name: exception-logger-ingest
+              key: token
+              optional: true
+        - name: "ALLOW_PACKETS_PUBLICIZE_CONTENT"
+          value: "false"
+        readinessProbe:
+          tcpSocket:
+            port: 25566
+          initialDelaySeconds: 10
+          timeoutSeconds: 5
+          periodSeconds: 5
+        livenessProbe:
+          tcpSocket:
+            port: 25566
+          initialDelaySeconds: 240
+          timeoutSeconds: 5
+          periodSeconds: 10
+        volumeMounts:
+        - name: nfs-volume
+          mountPath: /home/epic/volt/m19
+        resources:
+          # Hugepages: JAVA_MEM + JAVA_MEM/64 + JAVA_MEM/256 + JAVA_CODE_CACHE + 64
+          #   = 256 + 4 + 1 + 64 + 64 = 389Mi, about half of velocity-18's; few players on m19
+          # Memory: same as velocity-18, not yet measured on m19
+          limits:
+            cpu: "4"
+            memory: 1536Mi
+            hugepages-2Mi: 389Mi
+          requests:
+            cpu: 250m
+            memory: 512Mi
+            hugepages-2Mi: 389Mi

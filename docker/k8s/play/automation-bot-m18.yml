@@ -1,6 +1,5 @@
-
-# NOTE: This depends on the service account stuff already existing that's set up by automation-bot-17.yaml
-# This is just the deployment for the 2nd bot
+# NOTE: This depends on the service account stuff already existing that's set up by automation-bot-common.yaml
+# This is just the deployment for the bot
 
 apiVersion: apps/v1
 kind: Deployment
@@ -21,6 +20,7 @@ spec:
       labels:
         app: automation-bot-m18
     spec:
+      priorityClassName: monumenta-play
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -67,6 +67,8 @@ spec:
         volumeMounts:
         - name: nfs-play-m18
           mountPath: /home/epic/play/m18
+          # So that ZFS snapshots, which the host mounts under .zfs/snapshot when they're first read, show up in here too
+          mountPropagation: HostToContainer
         - name: nfs-old-backups
           mountPath: /home/epic/0_OLD_BACKUPS
           # XXX NOTE

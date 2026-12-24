@@ -73,6 +73,7 @@ spec:
       labels:
         app: maps
     spec:
+      priorityClassName: monumenta-build
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -90,6 +91,14 @@ spec:
       containers:
       - name: maps
         image: nginx:stable
+        resources:
+          # nginx, static files. Peak 36 MiB working set (10 days to 2026-12-05).
+          requests:
+            cpu: 10m
+            memory: 64Mi
+          limits:
+            cpu: "1"
+            memory: 256Mi
         ports:
         - containerPort: 80
         volumeMounts:

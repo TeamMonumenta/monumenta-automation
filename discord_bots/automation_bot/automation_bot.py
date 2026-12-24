@@ -14,8 +14,6 @@ import discord
 from discord.ext import commands
 from discord.ext import tasks
 
-import pika
-
 from config import Config
 from automation_bot_lib import split_string
 from automation_bot_instance import AutomationBotInstance
@@ -27,6 +25,7 @@ _top_level = os.path.abspath(os.path.join(_file, '../'*_file_depth))
 
 sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "../../utility_code"))
 from lib_py3.lockout import LockoutException
+from lib_py3.lib_k8s import KubernetesWaitTimeout
 
 config = Config()
 
@@ -93,6 +92,7 @@ class AutomationBot(commands.Bot):
         self.update_avatar_task.start()
         self.heartbeat_task.start()
         self.shard_status_task.start()
+        self.host_rss_feed_task.start()
         self.reminders_task.start()
 
     async def on_ready(self):
@@ -143,6 +143,10 @@ class AutomationBot(commands.Bot):
         except discord.errors.DiscordServerError:
             self.rlogger.debug("A 5xx server error occurred on Discord's end, trying again later")
             self.retry_delays["status"] = 60.0
+        except Exception as ex:
+            # Any uncaught exception here would permanently stop this task, so catch everything and retry later
+            logging.error("status_tick failed, trying again in a minute", exc_info=ex)
+            self.retry_delays["status"] = 60.0
         # Future version?
         #except discord.errors.RateLimited as rate_limited:
         #    retry_after = rate_limited.retry_after
@@ -153,6 +157,21 @@ class AutomationBot(commands.Bot):
     async def before_shard_status_task(self):
         await self.wait_until_ready()  # wait until the bot logs in
         logging.info("Started shard_status_task")
+
+    @tasks.loop(seconds=3600)
+    async def host_rss_feed_task(self):
+        if 'rss' not in self.retry_delays:
+            self.retry_delays['rss'] = 'Ready'
+            return
+        try:
+            await self.instance.host_rss_tick()
+        except Exception as ex:
+            logging.error("An error occurred fetching the host server maintenance RSS feeds", exc_info=ex)
+
+    @host_rss_feed_task.before_loop
+    async def before_host_rss_feed_task(self):
+        await self.wait_until_ready()  # wait until the bot logs in
+        logging.info("Started host_rss_feed_task")
 
     @tasks.loop(seconds=1)
     async def heartbeat_task(self):
@@ -165,11 +184,12 @@ class AutomationBot(commands.Bot):
             return
 
         try:
-            self.instance._socket.send_heartbeat()
+            await self.instance._socket.send_heartbeat_async()
             self.retry_delays["heartbeat_retry_backoff"] = 1.0
             return
-        except pika.exceptions.StreamLostError as ex:
-            self.rlogger.debug("Heartbeat stream lost, will retry shortly: %s", f"{ex}")
+        except Exception as ex:
+            # Any uncaught exception here would permanently stop this task, so catch everything and retry
+            logging.warning("Failed to send rabbitmq heartbeat, will retry shortly: %r", ex)
 
         self.retry_delays["heartbeat"] = self.retry_delays["heartbeat_retry_backoff"]
         self.retry_delays["heartbeat_retry_backoff"] *= 2.0
@@ -193,6 +213,10 @@ class AutomationBot(commands.Bot):
             await self.instance.reminders_tick()
         except discord.errors.DiscordServerError:
             self.rlogger.debug("A 5xx server error occurred on Discord's end, trying again later")
+            self.retry_delays["reminders"] = 60.0
+        except Exception as ex:
+            # Any uncaught exception here would permanently stop this task, so catch everything and retry later
+            logging.error("reminders_tick failed, trying again in a minute", exc_info=ex)
             self.retry_delays["reminders"] = 60.0
         # Future version?
         #except discord.errors.RateLimited as rate_limited:
@@ -220,6 +244,12 @@ class AutomationBot(commands.Bot):
                 await channel_handler.handle_message(ctx, message)
             except LockoutException:
                 await channel_handler.display(ctx, 'There is a lockout preventing that action')
+            except KubernetesWaitTimeout as e:
+                # The message says what each shard is stuck on; the traceback adds nothing
+                logging.warning("%s", e)
+                await message.channel.send(message.author.mention)
+                for chunk in split_string(str(e)):
+                    await message.channel.send("```" + chunk + "```")
             except Exception as e:
                 await message.channel.send(message.author.mention)
                 await message.channel.send("**ERROR**: ```" + str(e) + "```")

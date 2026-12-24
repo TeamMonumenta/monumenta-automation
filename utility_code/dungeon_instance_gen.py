@@ -43,178 +43,192 @@ if __name__ == '__main__':
                 "world": [
                     "labs",
                 ],
-                "objective":"D0Access"
+                "objective":"InstanceLabs"
             },
             "white": {
                 "world": [
                     "white",
                     "whiteexalted",
+                    "whiteremaster",
                 ],
-                "objective":"D1Access"
+                "objective":"InstanceWhite"
             },
             "orange": {
                 "world": [
                     "orange",
                     "orangeexalted",
                 ],
-                "objective":"D2Access"
+                "objective":"InstanceOrange"
             },
             "magenta": {
                 "world": [
                     "magenta",
                     "magentaexalted",
                 ],
-                "objective":"D3Access"
+                "objective":"InstanceMagenta"
             },
             "lightblue": {
                 "world": [
                     "lightblue",
                     "lightblueexalted",
                 ],
-                "objective":"D4Access"
+                "objective":"InstanceLightBlue"
             },
             "yellow": {
                 "world": [
                     "yellow",
                     "yellowexalted",
                 ],
-                "objective":"D5Access"
+                "objective":"InstanceYellow"
             },
             "lime": {
                 "world": [
                     "lime",
                     "limeexalted",
                 ],
-                "objective":"D6Access"
+                "objective":"InstanceLime"
             },
             "pink": {
                 "world": [
                     "pink",
+                    "pinkexalted",
                 ],
-                "objective":"D7Access"
+                "objective":"InstancePink"
             },
             "gray": {
                 "world": [
                     "gray",
+                    "grayexalted",
                 ],
-                "objective":"D8Access"
+                "objective":"InstanceGray"
             },
             "lightgray": {
                 "world": [
                     "lightgray",
+                    "lightgrayexalted",
                 ],
-                "objective":"D9Access"
+                "objective":"InstanceLightGray"
             },
             "cyan": {
                 "world": [
                     "cyan",
+                    "cyanexalted",
                 ],
-                "objective":"D10Access"
+                "objective":"InstanceCyan"
             },
             "purple": {
                 "world": [
                     "purple",
+                    "purpleexalted",
                 ],
-                "objective":"D11Access"
+                "objective":"InstancePurple"
             },
             "blue": {
                 "world": [
                     "blue",
                 ],
-                "objective":"D12Access"
+                "objective":"InstanceBlue"
             },
             "brown": {
                 "world": [
                     "brown",
                 ],
-                "objective":"D13Access"
+                "objective":"InstanceBrown"
             },
             "willows": {
                 "world": [
                     "willows",
                     "willowsexalted",
                 ],
-                "objective":"DB1Access"
+                "objective":"InstanceWillows"
             },
             "corridors": {
                 "world": [
                     "corridors",
                 ],
-                "objective":"DRAccess"
+                "objective":"InstanceCorridors"
             },
             "reverie": {
                 "world": [
                     "reverie",
                     "reverieexalted",
                 ],
-                "objective":"DCAccess"
+                "objective":"InstanceReverie"
             },
             "tutorial": {
                 "world": [
                     "tutorial",
                 ],
-                "objective":"DTAccess"
+                "objective":"InstanceTutorial"
             },
             "shiftingcity": {
                 "world": [
                     "shiftingcity",
                 ],
-                "objective":"DRL2Access"
+                "objective":"InstanceShifting"
             },
             "teal": {
                 "world": [
                     "teal",
+                    "tealexalted",
                 ],
-                "objective":"DTLAccess"
+                "objective":"InstanceTeal"
             },
             "forum": {
                 "world": [
                     "forum",
+                    "forumexalted",
                 ],
-                "objective":"DFFAccess"
+                "objective":"InstanceForum"
             },
             "rush": {
                 "world": [
                     "rush",
                 ],
-                "objective":"DRDAccess"
+                "objective":"InstanceRush"
             },
             "depths": {
                 "world": [
                     "depths",
                 ],
-                "objective":"DDAccess"
+                "objective":"InstanceDepths"
             },
             "gallery": {
                 "world": [
                     "gallery",
                     "marina",
                 ],
-                "objective":"DGAccess"
+                "objective":"InstanceGallery"
             },
             "hexfall": {
                 "world": [
                     "hexfall",
                 ],
-                "objective":"DHFAccess"
+                "objective":"InstanceHexfall"
             },
             "skt": {
                 "world": [
                     "SKT",
                 ],
-                "objective":"DSKTAccess"
+                "objective":"InstanceSKT"
             },
             "indigo": {
                 "world": [
                     "indigo",
                 ],
-                "objective":"DIAccess"
+                "objective":"InstanceIndigo"
+            },
+            "fortune": {
+                "world": [
+                    "fortune",
+                ],
+                "objective":"InstanceFortune"
             },
             "zenith": {
                 "world": [
                     "zenith",
                 ],
-                "objective":"DCZAccess"
+                "objective":"InstanceZenith"
             },
         },
 

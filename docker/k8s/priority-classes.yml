@@ -1,0 +1,121 @@
+# Pod priority classes, highest first:
+#
+#   play-data     play redis and mysql. Losing redis takes down the whole network.
+#   play          shards, proxies, rabbitmq and other player-facing pods.
+#   play-maint    play cron jobs. Below the shards so they never preempt one.
+#   infra         web, monitoring, bots: not tied to one environment.
+#   build-data    build redis and rabbitmq.
+#   build         build shards and the rest of build.
+#   play-backup   redisbackup, normally scaled to 0. As big as play redis, so it
+#                 must never preempt play or build.
+#   stage-data, stage, volt-data, volt: the same split for preproduction, first to go.
+#
+# What priority does:
+#   - Preemption: a pod that can't be scheduled can evict lower-priority pods to make
+#     room, so a play shard displaces a volt shard instead of sitting Pending.
+#   - Eviction under node memory pressure: the kubelet evicts pods that are over their
+#     memory request first, then goes by priority.
+# What it doesn't: the kernel OOM killer ignores priority (it goes by QoS class and
+# memory request).
+#
+# Values are 50000 apart to leave room. No globalDefault, so anything without a
+# priorityClassName is priority 0 and goes first.
+
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: monumenta-play-data
+value: 1000000
+globalDefault: false
+description: "Play redis and mysql. The most important thing on the cluster."
+
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: monumenta-play
+value: 900000
+globalDefault: false
+description: "Play shards, proxies and supporting services. Player-facing."
+
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: monumenta-play-maint
+value: 850000
+globalDefault: false
+description: "Play maintenance jobs and the redis backup helper. Below the shards on purpose: a maintenance task must never preempt live player capacity."
+
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: monumenta-infra
+value: 800000
+globalDefault: false
+description: "Website, monitoring, bots. Not tied to one environment."
+
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: monumenta-build-data
+value: 550000
+globalDefault: false
+description: "Build redis, mysql and rabbitmq."
+
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: monumenta-build
+value: 500000
+globalDefault: false
+description: "Build shards and supporting services. Development environment."
+
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: monumenta-play-backup
+value: 400000
+globalDefault: false
+description: "play/redisbackup, normally scaled to 0. As big as play redis, so it ranks below play and build."
+
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: monumenta-stage-data
+value: 350000
+globalDefault: false
+description: "Stage redis, mysql and rabbitmq."
+
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: monumenta-stage
+value: 300000
+globalDefault: false
+description: "Stage shards and supporting services. Preemptible."
+
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: monumenta-volt-data
+value: 250000
+globalDefault: false
+description: "Volt redis, mysql and rabbitmq."
+
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: monumenta-volt
+value: 200000
+globalDefault: false
+description: "Volt shards and supporting services. First to be preempted."

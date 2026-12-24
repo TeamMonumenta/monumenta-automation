@@ -16,10 +16,12 @@ rabbitmq:
 
     # build-mod-alerts
     audit_severe_channel: 1167973755549667410
-    # mail-audit-log
-    mail_audit_channel: 1255928805969891419
     # build-admin-notices
     admin_channel: 1167973800940412988
+    # mail-audit-log
+    mail_audit_channel: 1255928805969891419
+    # mod-mail-audit-log
+    mod_mail_audit_channel: 1546766344245223464
 
 k8s_namespace: "volt"
 
@@ -36,6 +38,9 @@ channels:
 # volt-status (dev discord)
 status_channel: 1193446138062327878
 
+# volt-event-alerts (dev discord)
+event_alerts: 1567034848689000479
+
 server_dir: /home/epic/volt/m18
 
 cpu_count: 12
@@ -51,6 +56,7 @@ stage_source:
             - cyan
             - depths
             - forum
+            - fortune
             - gallery
             - gray
             - guildplots
@@ -98,6 +104,7 @@ shards:
     cyan: /home/epic/volt/m18/cyan/
     depths: /home/epic/volt/m18/depths/
     forum: /home/epic/volt/m18/forum/
+    fortune: /home/epic/volt/m18/fortune/
     gallery: /home/epic/volt/m18/gallery/
     gray: /home/epic/volt/m18/gray/
     guildplots: /home/epic/volt/m18/guildplots/
@@ -140,7 +147,6 @@ commands:
     - broadcastcommand op
     - broadcastminecraftcommand
     - broadcastproxycommand
-    - debug
     - deop
     - fetch update bundle
     - gen server config
@@ -160,6 +166,8 @@ commands:
     - player account transfer
     - player find
     - player rollback
+    - player content
+    - player content transfer
     - player shard
     - player shard transfer
     - player transfer
@@ -171,7 +179,6 @@ commands:
     - select
     - sendcommand
     - set score
-    - skill info
     - stage
     - start
     - stop
@@ -215,7 +222,6 @@ permissions:
         "@intern":
             - "@moderator"
             - "+apply stage bundle"
-            - "+debug"
             - "+fetch update bundle"
             - "+gen server config"
             - "+get errors"
@@ -240,6 +246,7 @@ permissions:
             - "+player find"
             - "+player rollback"
             - "+player account transfer"
+            - "+player content"
             - "+player shard"
             - "+player wipe"
             - "+remind"
@@ -258,6 +265,7 @@ permissions:
             - "+broadcastcommand op"
             - "+deop"
             - "+op"
+            - "+player content transfer"
             - "+player shard transfer"
             - "+player transfer"
             - "+list shards"
