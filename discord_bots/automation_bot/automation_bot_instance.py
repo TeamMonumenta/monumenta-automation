@@ -1027,6 +1027,20 @@ class AutomationBotInstance(commands.Cog):
 
         return stdout
 
+    async def fast_copy(self, ctx: discord.ext.commands.Context, src, dst, ret=0, displayOutput=False, suppressStdErr=False, streamOutput=False):
+        """Copy a file or folder as quickly as possible"""
+        await self.run(ctx, ["rsync", "-a", "--delete", "--force", src, dst], ret=ret, displayOutput=displayOutput, suppressStdErr=suppressStdErr, streamOutput=streamOutput)
+
+    async def fast_delete(self, ctx: discord.ext.commands.Context, doomed, ret=0, displayOutput=False, suppressStdErr=False, streamOutput=False):
+        """Copy a file or folder as quickly as possible"""
+        if os.path.isdir(doomed) and not os.path.islink(doomed):
+            # rsync is about 3x faster than other options to delete folder contents - but leaves the folder intact, so requires a separate command to finsih the job
+            await self.fast_copy(ctx, "/home/epic/5_SCRATCH/empty/", doomed, ret=ret, displayOutput=displayOutput, suppressStdErr=suppressStdErr, streamOutput=streamOutput)
+            await self.run(ctx, ["rmdir", doomed], ret=ret, displayOutput=displayOutput, suppressStdErr=suppressStdErr, streamOutput=streamOutput)
+            return
+        # Either a file or empty folder
+        await self.run(ctx, ["rm", "-rf", doomed], ret=ret, displayOutput=displayOutput, suppressStdErr=suppressStdErr, streamOutput=streamOutput)
+
     async def stop(self, ctx: discord.ext.commands.Context, shards, wait=True, owner=None, wait_heartbeat=False):
         """Stop shards"""
         if not isinstance(shards, list):
@@ -1235,7 +1249,7 @@ If the bot restarts first, the folder is left, and delete_leftovers_in_backgroun
 
         async def delete():
             try:
-                await self.run(ctx, ["rm", "-rf", doomed])
+                await self.fast_delete(ctx, doomed)
                 await self.display(ctx, f"Finished deleting {path}")
             except Exception:
                 await self.display(ctx, f"**ERROR: Failed to delete {doomed}!**")
@@ -2321,13 +2335,13 @@ If --debug argument is specified, will not stop dungeon shard before copying
     async def clear_tmpreset(self, ctx: discord.ext.commands.Context):
         """Deletes the previous update bundle's work folder"""
         await self.display(ctx, "Cleaning up old weekly update data...")
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpreset", None)
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpreset", None)
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset")
 
     async def copy_dungeon_for_generation(self, ctx: discord.ext.commands.Context):
         """Copies the dungeon shard for instance generation; the shard should be stopped"""
         await self.display(ctx, "Copying the dungeon master copies...")
-        await self.run(ctx, "cp -a /home/epic/project_epic/dungeon /home/epic/5_SCRATCH/tmpreset/dungeon")
+        await self.fast_copy(ctx, "/home/epic/project_epic/dungeon/", "/home/epic/5_SCRATCH/tmpreset/dungeon")
 
     async def generate_instances_from_copy(self, ctx: discord.ext.commands.Context):
         """Generates dungeon instances from the copy made by copy_dungeon_for_generation, then deletes the copy"""
@@ -2337,7 +2351,7 @@ If --debug argument is specified, will not stop dungeon shard before copying
         await self.run(ctx, os.path.join(_top_level, "utility_code/dungeon_instance_gen.py") + instance_gen_arg)
 
         await self.display(ctx, "Cleaning up instance generation temp files...")
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpreset/dungeon")
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpreset/dungeon")
         await self.display(ctx, "Dungeon instance generation complete!")
 
     async def generate_instances_internal(self, ctx: discord.ext.commands.Context, mention=None, debug=False, owner=None):
@@ -2510,7 +2524,7 @@ Must be run before starting the update on the play server
                         await self.display(ctx, f"Copying {shard}...")
                         await self.run(ctx, f"mkdir -p /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}")
                         for world in overworld_worlds[shard]:
-                            await self.run(ctx, f"cp -a /home/epic/project_epic/{shard}/{world} /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/")
+                            await self.fast_copy(ctx, f"/home/epic/project_epic/{shard}/{world}", f"/home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/")
 
                     if not debug:
                         # Nothing after this needs the shard, so don't wait for it to come up
@@ -2529,7 +2543,7 @@ Must be run before starting the update on the play server
             await self.generate_instances_from_copy(ctx)
 
             await self.display(ctx, "Copying purgatory...")
-            await self.run(ctx, "cp -a /home/epic/project_epic/purgatory /home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
+            await self.fast_copy(ctx, "/home/epic/project_epic/purgatory", "/home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
 
             await self.display(ctx, "Sanitizing R1's items area...")
             await self.run(ctx, os.path.join(_top_level, "utility_code/sanitize_world.py") + " --world /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/Project_Epic-valley --pos1 1140,0,2564 --pos2 1275,123,2811")
@@ -2544,7 +2558,7 @@ Must be run before starting the update on the play server
             await self.run(ctx, os.path.join(_top_level, "utility_code/plugins_symlink_cleanup.py") + " /home/epic/project_epic/server_config/mods")
 
             await self.display(ctx, "Copying server_config...")
-            await self.run(ctx, "cp -a /home/epic/project_epic/server_config /home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
+            await self.fast_copy(ctx, "/home/epic/project_epic/server_config", "/home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
 
             # This collection of git commands creates a "blobless" clone of the data repo for deployment to the play server
             # This is much smaller than the full repo, only containing the current working set & commit history
@@ -2566,13 +2580,13 @@ Must be run before starting the update on the play server
             await self.run(ctx, "git reset .", suppressStdErr=True)
             await self.run(ctx, "git remote set-url origin git@github.com:TeamMonumenta/minecraft-data.git")
             await self.cd(ctx, "..")
-            await self.run(ctx, "rm -rf data.orig")
+            await self.fast_delete(ctx, "data.orig")
             if debug:
                 await self.run(ctx, "du -hs data")
 
             await self.display(ctx, "Packaging up update bundle...")
             await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset")
-            await self.run(ctx, "rm -f /home/epic/4_SHARED/project_epic_build_template.tgz")
+            await self.run(ctx, ["rm", "-f", "/home/epic/4_SHARED/project_epic_build_template.tgz"])
             await self.run(ctx, ["tar", "-I", "pigz --best", "-cf", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz", "TEMPLATE"])
             await self.run(ctx, ["mv", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz", "/home/epic/4_SHARED/project_epic_build_template.tgz"])
 
@@ -2624,7 +2638,7 @@ Examples:
         await self.display(ctx, f"Starting stage bundle preparation for shards: [{' '.join(shards)}]")
 
         await self.display(ctx, "Cleaning up old stage data...")
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpstage", None)
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpstage", None)
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpstage")
 
         if len(main_shards) > 0:
@@ -2639,10 +2653,10 @@ Examples:
                 worlds = [Path(path).name for path in World.enumerate_worlds(f"/home/epic/project_epic/{shard}")]
                 await self.display(ctx, f"Copying worlds {' '.join(worlds)} from {shard}")
                 for worldname in worlds:
-                    await self.run(ctx, f"cp -a /home/epic/project_epic/{shard}/{worldname} /home/epic/5_SCRATCH/tmpstage/TEMPLATE/{shard}/")
+                    await self.fast_copy(ctx, f"/home/epic/project_epic/{shard}/{worldname}", f"/home/epic/5_SCRATCH/tmpstage/TEMPLATE/{shard}/")
 
                 # Copy the current warps
-                await self.run(ctx, f"cp -a /home/epic/project_epic/{shard}/plugins/MonumentaWarps/warps.yml /home/epic/5_SCRATCH/tmpstage/TEMPLATE/{shard}/")
+                await self.fast_copy(ctx, f"/home/epic/project_epic/{shard}/plugins/MonumentaWarps/warps.yml", f"/home/epic/5_SCRATCH/tmpstage/TEMPLATE/{shard}/")
 
                 if not debug:
                     await self.display(ctx, f"Restarting {shard}...")
@@ -2662,8 +2676,9 @@ Examples:
                 await self.stop(ctx, "dungeon", owner=message)
 
             await self.display(ctx, "Copying the dungeon master copies...")
-            await self.run(ctx, "cp -a /home/epic/project_epic/dungeon /home/epic/5_SCRATCH/tmpstage/dungeon")
-            await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpstage/dungeon/cache /home/epic/5_SCRATCH/tmpstage/dungeon/plugins")
+            await self.fast_copy(ctx, "/home/epic/project_epic/dungeon/", "/home/epic/5_SCRATCH/tmpstage/dungeon")
+            await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpstage/dungeon/cache")
+            await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpstage/dungeon/plugins")
 
             if not debug:
                 await self.display(ctx, "Restarting the dungeon shard...")
@@ -2686,7 +2701,7 @@ Examples:
 
         if copy_server_config:
             await self.display(ctx, "Copying server_config...")
-            await self.run(ctx, "cp -a /home/epic/project_epic/server_config /home/epic/5_SCRATCH/tmpstage/TEMPLATE/")
+            await self.fast_copy(ctx, "/home/epic/project_epic/server_config", "/home/epic/5_SCRATCH/tmpstage/TEMPLATE/")
 
             if run_replacements:
                 await self.display(ctx, "Running replacements on copied structures...")
@@ -2701,12 +2716,12 @@ Examples:
         await self.display(ctx, "Packaging up stage bundle...")
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpstage")
 
-        await self.run(ctx, "rm -f /home/epic/4_SHARED/stage_bundle.tgz", None)
+        await self.run(ctx, ["rm", "-f", "/home/epic/4_SHARED/stage_bundle.tgz"], None)
         await self.run(ctx, ["tar", "-I", "pigz --best", "-cf", "/home/epic/5_SCRATCH/tmpstage/stage_bundle.tgz", "TEMPLATE"])
         await self.run(ctx, ["mv", "/home/epic/5_SCRATCH/tmpstage/stage_bundle.tgz", "/home/epic/4_SHARED/stage_bundle.tgz"])
 
         await self.display(ctx, "Cleaning up stage temp files...")
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpstage")
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpstage")
 
         await self.display(ctx, "Stage bundle ready! Note that this includes all worlds on overworld shards, and weekly update does not!")
         await self.display(ctx, message.author.mention)
@@ -2716,12 +2731,12 @@ Examples:
 You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
 
         await self.display(ctx, "Unpacking stage bundle...")
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpreset", None)
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpreset", None)
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset")
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset")
-        await self.run(ctx, "cp -a /home/epic/4_SHARED/stage_bundle.tgz /home/epic/5_SCRATCH/tmpreset/stage_bundle.tgz")
+        await self.fast_copy(ctx, "/home/epic/4_SHARED/stage_bundle.tgz", "/home/epic/5_SCRATCH/tmpreset/stage_bundle.tgz")
         await self.run(ctx, "tar xzf /home/epic/5_SCRATCH/tmpreset/stage_bundle.tgz")
-        await self.run(ctx, "rm -f /home/epic/5_SCRATCH/tmpreset/stage_bundle.tgz", None)
+        await self.run(ctx, ["rm", "-f", "/home/epic/5_SCRATCH/tmpreset/stage_bundle.tgz"], None)
 
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset/TEMPLATE")
         folders_to_update = []
@@ -2757,9 +2772,9 @@ You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
         if 'valley' in self._shards:
             await self.display(ctx, "Saving ops and banned players")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/stage/")
-            await self.run(ctx, f"cp -a {self._shards['valley']}/banned-ips.json /home/epic/4_SHARED/op-ban-sync/stage/")
-            await self.run(ctx, f"cp -a {self._shards['valley']}/banned-players.json /home/epic/4_SHARED/op-ban-sync/stage/")
-            await self.run(ctx, f"cp -a {self._shards['valley']}/ops.json /home/epic/4_SHARED/op-ban-sync/stage/")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/banned-ips.json", "/home/epic/4_SHARED/op-ban-sync/stage/")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/banned-players.json", "/home/epic/4_SHARED/op-ban-sync/stage/")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/ops.json", "/home/epic/4_SHARED/op-ban-sync/stage/")
 
         await self.cd(ctx, self._server_dir)
         await self.delete_in_background(ctx, f"{self._server_dir}/0_PREVIOUS")
@@ -2787,9 +2802,9 @@ You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
             if shard in ["build",] or shard.startswith("bungee") or shard.startswith("velocity"):
                 continue
 
-            await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/stage/banned-ips.json {self._shards[shard]}/")
-            await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/stage/banned-players.json {self._shards[shard]}/")
-            await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/stage/ops.json {self._shards[shard]}/")
+            await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/stage/banned-ips.json", f"{self._shards[shard]}/")
+            await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/stage/banned-players.json", f"{self._shards[shard]}/")
+            await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/stage/ops.json", f"{self._shards[shard]}/")
 
         await self.display(ctx, "Generating per-shard config...")
         await self.cd(ctx, self._server_dir)
@@ -2807,7 +2822,7 @@ You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
             if not os.path.isfile(f"/home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/warps.yml"):
                 continue
             await self.run(ctx, f"mkdir -p {self._server_dir}/{shard}/plugins/MonumentaWarps")
-            await self.run(ctx, f"cp -a /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/warps.yml {self._server_dir}/{shard}/plugins/MonumentaWarps/warps.yml")
+            await self.fast_copy(ctx, f"/home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/warps.yml", f"{self._server_dir}/{shard}/plugins/MonumentaWarps/warps.yml")
 
         await self.display(ctx, "Checking for broken symbolic links...")
         await self.run(ctx, "find . -xtype l", displayOutput=True)
@@ -2822,10 +2837,10 @@ Deletes in-progress weekly update info on the play server
 Downloads the weekly update bundle from the build server and unpacks it'''
 
         await self.display(ctx, "Unpacking update bundle...")
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpreset", None)
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpreset", None)
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset")
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset")
-        await self.run(ctx, "cp -a /home/epic/4_SHARED/project_epic_build_template.tgz /home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz")
+        await self.fast_copy(ctx, "/home/epic/4_SHARED/project_epic_build_template.tgz", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz")
         await self.run(ctx, "tar xzf /home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz")
         await self.run(ctx, "rm -f /home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz", None)
         await self.display(ctx, "Build server template data retrieved and ready for update.")
@@ -2984,40 +2999,39 @@ DELETES DUNGEON CORE PROTECT DATA'''
                 return
 
         await self.display(ctx, "Deleting cache and select FAWE and CoreProtect data...")
-        for shard in self._shards:
-            dirs_to_del = []
-            dirs_to_del.append(f"{self._shards[shard]}/cache")
+        async with asyncio.TaskGroup() as tg:
+            for shard in self._shards:
+                tg.create_task(self.fast_delete(ctx, f"{self._shards[shard]}/cache"))
 
-            if shard not in ["build",]:
-                dirs_to_del.append(f"{self._shards[shard]}/plugins/FastAsyncWorldEdit/clipboard")
-                dirs_to_del.append(f"{self._shards[shard]}/plugins/FastAsyncWorldEdit/history")
-                dirs_to_del.append(f"{self._shards[shard]}/plugins/FastAsyncWorldEdit/sessions")
+                if shard not in ["build",]:
+                    tg.create_task(self.fast_delete(ctx, f"{self._shards[shard]}/plugins/FastAsyncWorldEdit/clipboard"))
+                    tg.create_task(self.fast_delete(ctx, f"{self._shards[shard]}/plugins/FastAsyncWorldEdit/history"))
+                    tg.create_task(self.fast_delete(ctx, f"{self._shards[shard]}/plugins/FastAsyncWorldEdit/sessions"))
 
-            if shard in ["tutorial",]:
-                dirs_to_del.append(f"{self._shards[shard]}/plugins/CoreProtect")
-
-            await self.run(ctx, f"rm -rf {' '.join(dirs_to_del)}")
+                if shard in ["tutorial",]:
+                    tg.create_task(self.fast_delete(ctx, f"{self._shards[shard]}/plugins/CoreProtect"))
 
         if "valley" in self._shards:
             await self.display(ctx, "Saving valley warps, ops, and banned players")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/valley/plugins/")
-            await self.run(ctx, "rm -rf /home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps")
-            await self.run(ctx, f"cp -a {self._shards['valley']}/banned-ips.json /home/epic/4_SHARED/op-ban-sync/valley/")
-            await self.run(ctx, f"cp -a {self._shards['valley']}/banned-players.json /home/epic/4_SHARED/op-ban-sync/valley/")
-            await self.run(ctx, f"cp -a {self._shards['valley']}/ops.json /home/epic/4_SHARED/op-ban-sync/valley/")
-            await self.run(ctx, f"cp -a {self._shards['valley']}/plugins/MonumentaWarps /home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps")
+            await self.fast_delete(ctx, "/home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps")
+            await self.fast_copy(ctx, "/home/epic/4_SHARED/project_epic_build_template.tgz", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/banned-ips.json", "/home/epic/4_SHARED/op-ban-sync/valley/")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/banned-players.json", "/home/epic/4_SHARED/op-ban-sync/valley/")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/ops.json", "/home/epic/4_SHARED/op-ban-sync/valley/")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/plugins/MonumentaWarps/", "/home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps")
 
         if "isles" in self._shards:
             await self.display(ctx, "Saving isles warps")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/isles/plugins/")
-            await self.run(ctx, "rm -rf /home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps")
-            await self.run(ctx, f"cp -a {self._shards['isles']}/plugins/MonumentaWarps /home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps")
+            await self.fast_delete(ctx, "/home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps")
+            await self.fast_copy(ctx, f"{self._shards['isles']}/plugins/MonumentaWarps/", "/home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps")
 
         if "ring" in self._shards:
             await self.display(ctx, "Saving ring warps")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/ring/plugins/")
-            await self.run(ctx, "rm -rf /home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
-            await self.run(ctx, f"cp -a {self._shards['ring']}/plugins/MonumentaWarps /home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps", ret=(0, 1,))
+            await self.fast_delete(ctx, "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
+            await self.fast_copy(ctx, f"{self._shards['ring']}/plugins/MonumentaWarps/", "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps", ret=(0, 1,))
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
 
         if config.COMMON_WEEKLY_UPDATE_TASKS:
@@ -3193,7 +3207,7 @@ Skipped phases can be separated by spaces or commas, and --skip can be given mor
 
         if phase(7) and "purgatory" in self._shards:
             await self.display(ctx, "Copying purgatory...")
-            await self.run(ctx, f"rm -rf {self._shards['purgatory']}")
+            await self.fast_delete(ctx, f"{self._shards['purgatory']}")
             await self.run(ctx, f"mv /home/epic/5_SCRATCH/tmpreset/TEMPLATE/purgatory {self._shards['purgatory']}")
 
         if phase(8) and config.COMMON_WEEKLY_UPDATE_TASKS:
@@ -3273,21 +3287,21 @@ Skipped phases can be separated by spaces or commas, and --skip can be given mor
         if phase(21):
             for shard in self._shards:
                 if shard not in ["build",] and not shard.startswith("bungee") and not shard.startswith("velocity"):
-                    await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/valley/banned-ips.json {self._shards[shard]}/")
-                    await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/valley/banned-players.json {self._shards[shard]}/")
-                    await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/valley/ops.json {self._shards[shard]}/")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/valley/banned-ips.json", f"{self._shards[shard]}/")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/valley/banned-players.json", f"{self._shards[shard]}/")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/valley/ops.json", f"{self._shards[shard]}/")
 
                 if os.path.isdir(f"{self._shards[shard]}/Project_Epic-valley"):
                     await self.run(ctx, f"mkdir -p {self._shards[shard]}/plugins")
-                    await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps {self._shards[shard]}/plugins/MonumentaWarps")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps/", f"{self._shards[shard]}/plugins/MonumentaWarps")
 
                 if os.path.isdir(f"{self._shards[shard]}/Project_Epic-isles"):
                     await self.run(ctx, f"mkdir -p {self._shards[shard]}/plugins")
-                    await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps {self._shards[shard]}/plugins/MonumentaWarps")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps/", f"{self._shards[shard]}/plugins/MonumentaWarps")
 
                 if os.path.isdir(f"{self._shards[shard]}/Project_Epic-ring"):
                     await self.run(ctx, f"mkdir -p {self._shards[shard]}/plugins")
-                    await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps {self._shards[shard]}/plugins/MonumentaWarps")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps/", f"{self._shards[shard]}/plugins/MonumentaWarps")
 
                 # Enable maintenance mode on all bungee shards
                 # Maintenance mode should be enabled via ~stop at
@@ -3365,7 +3379,7 @@ Archives the previous stage server contents under 0_PREVIOUS '''
         await self.stop(ctx, [shard for shard in self._shards if shard in shards], owner=message)
 
         await self.display(ctx, "Removing previous 0_STAGE directories")
-        await self.run(ctx, f"rm -rf {self._server_dir}/0_STAGE")
+        await self.fast_delete(ctx, f"{self._server_dir}/0_STAGE")
         await self.run(ctx, f"mkdir {self._server_dir}/0_STAGE")
 
         tasks = []
@@ -3772,10 +3786,10 @@ Syntax:
         await self.run(ctx, "rm -rf banned-ips.json banned-players.json command_registration.json whitelist.json usercache.json version_history.json cache logs plugins/ChestSort/playerdata Monumenta-White-Demo/advancements Monumenta-White-Demo/playerdata Monumenta-White-Demo/stats Monumenta-White-Demo/DIM-1 Monumenta-White-Demo/DIM1 Monumenta-White-Demo/data")
 
         # Make a copy of the demo
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpdemo")
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpdemo")
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpdemo")
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpdemo")
-        await self.run(ctx, ["cp", "-a", "/home/epic/project_epic/Monumenta Demo - The Halls of Wind and Blood", "."])
+        await self.fast_copy(ctx, "/home/epic/project_epic/Monumenta Demo - The Halls of Wind and Blood", "./")
 
         # Turn off the whitelist, set it to normal mode, and delete the ops file
         await self.cd(ctx, "Monumenta Demo - The Halls of Wind and Blood")
@@ -3787,7 +3801,7 @@ Syntax:
         # Package up the release
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpdemo")
         await self.run(ctx, ["zip", "-rq", f"/home/epic/4_SHARED/monumenta_demo/Monumenta Demo - The Halls of Wind and Blood V{version}.zip", "Monumenta Demo - The Halls of Wind and Blood"])
-        await self.run(ctx, ["rm", "-rf", "Monumenta Demo - The Halls of Wind and Blood"])
+        await self.fast_delete(ctx, ["Monumenta Demo - The Halls of Wind and Blood"])
 
         await self.start(ctx, "white-demo", owner=message)
 
