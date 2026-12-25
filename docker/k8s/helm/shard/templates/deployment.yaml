@@ -144,6 +144,7 @@ spec:
 {{- else }}
         image: "ghcr.io/teammonumenta/monumenta-automation/{{ .Values.image }}"
 {{- end }}
+        imagePullPolicy: Always
         tty: true
         stdin: true
         ports:
