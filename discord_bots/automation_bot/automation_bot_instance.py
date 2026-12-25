@@ -1035,7 +1035,9 @@ class AutomationBotInstance(commands.Cog):
         """Copy a file or folder as quickly as possible"""
         if os.path.isdir(doomed) and not os.path.islink(doomed):
             # rsync is about 3x faster than other options to delete folder contents - but leaves the folder intact, so requires a separate command to finsih the job
-            await self.fast_copy(ctx, "/home/epic/5_SCRATCH/empty", doomed, ret=ret, displayOutput=displayOutput, suppressStdErr=suppressStdErr, streamOutput=streamOutput)
+            await self.fast_copy(ctx, "/home/epic/5_SCRATCH/empty/", doomed, ret=ret, displayOutput=displayOutput, suppressStdErr=suppressStdErr, streamOutput=streamOutput)
+            await self.run(ctx, ["rmdir", doomed], ret=ret, displayOutput=displayOutput, suppressStdErr=suppressStdErr, streamOutput=streamOutput)
+            return
         # Either a file or empty folder
         await self.run(ctx, ["rm", "-rf", doomed], ret=ret, displayOutput=displayOutput, suppressStdErr=suppressStdErr, streamOutput=streamOutput)
 
@@ -2339,7 +2341,7 @@ If --debug argument is specified, will not stop dungeon shard before copying
     async def copy_dungeon_for_generation(self, ctx: discord.ext.commands.Context):
         """Copies the dungeon shard for instance generation; the shard should be stopped"""
         await self.display(ctx, "Copying the dungeon master copies...")
-        await self.fast_copy(ctx, "/home/epic/project_epic/dungeon", "/home/epic/5_SCRATCH/tmpreset/dungeon")
+        await self.fast_copy(ctx, "/home/epic/project_epic/dungeon/", "/home/epic/5_SCRATCH/tmpreset/dungeon")
 
     async def generate_instances_from_copy(self, ctx: discord.ext.commands.Context):
         """Generates dungeon instances from the copy made by copy_dungeon_for_generation, then deletes the copy"""
@@ -2674,7 +2676,7 @@ Examples:
                 await self.stop(ctx, "dungeon", owner=message)
 
             await self.display(ctx, "Copying the dungeon master copies...")
-            await self.fast_copy(ctx, "/home/epic/project_epic/dungeon", "/home/epic/5_SCRATCH/tmpstage/dungeon")
+            await self.fast_copy(ctx, "/home/epic/project_epic/dungeon/", "/home/epic/5_SCRATCH/tmpstage/dungeon")
             await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpstage/dungeon/cache")
             await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpstage/dungeon/plugins")
 
@@ -3017,19 +3019,19 @@ DELETES DUNGEON CORE PROTECT DATA'''
             await self.fast_copy(ctx, f"{self._shards['valley']}/banned-ips.json", "/home/epic/4_SHARED/op-ban-sync/valley/")
             await self.fast_copy(ctx, f"{self._shards['valley']}/banned-players.json", "/home/epic/4_SHARED/op-ban-sync/valley/")
             await self.fast_copy(ctx, f"{self._shards['valley']}/ops.json", "/home/epic/4_SHARED/op-ban-sync/valley/")
-            await self.fast_copy(ctx, f"{self._shards['valley']}/plugins/MonumentaWarps", "/home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/plugins/MonumentaWarps/", "/home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps")
 
         if "isles" in self._shards:
             await self.display(ctx, "Saving isles warps")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/isles/plugins/")
             await self.fast_delete(ctx, "/home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps")
-            await self.fast_copy(ctx, f"{self._shards['isles']}/plugins/MonumentaWarps", "/home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps")
+            await self.fast_copy(ctx, f"{self._shards['isles']}/plugins/MonumentaWarps/", "/home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps")
 
         if "ring" in self._shards:
             await self.display(ctx, "Saving ring warps")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/ring/plugins/")
             await self.fast_delete(ctx, "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
-            await self.fast_copy(ctx, f"{self._shards['ring']}/plugins/MonumentaWarps", "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps", ret=(0, 1,))
+            await self.fast_copy(ctx, f"{self._shards['ring']}/plugins/MonumentaWarps/", "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps", ret=(0, 1,))
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
 
         if config.COMMON_WEEKLY_UPDATE_TASKS:
@@ -3291,15 +3293,15 @@ Skipped phases can be separated by spaces or commas, and --skip can be given mor
 
                 if os.path.isdir(f"{self._shards[shard]}/Project_Epic-valley"):
                     await self.run(ctx, f"mkdir -p {self._shards[shard]}/plugins")
-                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps", f"{self._shards[shard]}/plugins/MonumentaWarps")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps/", f"{self._shards[shard]}/plugins/MonumentaWarps")
 
                 if os.path.isdir(f"{self._shards[shard]}/Project_Epic-isles"):
                     await self.run(ctx, f"mkdir -p {self._shards[shard]}/plugins")
-                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps", f"{self._shards[shard]}/plugins/MonumentaWarps")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps/", f"{self._shards[shard]}/plugins/MonumentaWarps")
 
                 if os.path.isdir(f"{self._shards[shard]}/Project_Epic-ring"):
                     await self.run(ctx, f"mkdir -p {self._shards[shard]}/plugins")
-                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps", f"{self._shards[shard]}/plugins/MonumentaWarps")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps/", f"{self._shards[shard]}/plugins/MonumentaWarps")
 
                 # Enable maintenance mode on all bungee shards
                 # Maintenance mode should be enabled via ~stop at
@@ -3787,7 +3789,7 @@ Syntax:
         await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpdemo")
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpdemo")
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpdemo")
-        await self.fast_copy(ctx, "/home/epic/project_epic/Monumenta Demo - The Halls of Wind and Blood", ".")
+        await self.fast_copy(ctx, "/home/epic/project_epic/Monumenta Demo - The Halls of Wind and Blood", "./")
 
         # Turn off the whitelist, set it to normal mode, and delete the ops file
         await self.cd(ctx, "Monumenta Demo - The Halls of Wind and Blood")

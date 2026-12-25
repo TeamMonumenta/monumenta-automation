@@ -116,6 +116,7 @@ class AutomationBot(commands.Bot):
                     self.channels[channel_id] = self.instance
                     if channel_id not in config.NO_READY_MESSAGE_CHANNELS:
                         await channel.send(config.NAME + " started and now listening.")
+                        await self.instance.delete_leftovers_in_background(channel, self.instance._server_dir)
                 except Exception as ex:
                     logging.error("Cannot connect to channel: %s", channel_id, exc_info=ex)
 
