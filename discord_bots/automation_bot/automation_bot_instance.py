@@ -965,11 +965,12 @@ class AutomationBotInstance(commands.Cog):
     async def cd(self, ctx: discord.ext.commands.Context, path: str):
         """Changes the directory that the rest of this command runs its shell commands in
 
-discord.py handles each message in its own asyncio task, and each task has its own copy of a ContextVar. So the directory
-set here lasts until the command that set it ends, and commands running at the same time don't change each other's.
-Tasks that a command starts begin with a copy of its directory.
+        discord.py handles each message in its own asyncio task, and each task has its own copy of a ContextVar. Since each command
+        starts from a different message, each task can be given its own virtual working directory attached to that ContextVar.
 
-The bot's own working directory never changes: run() starts programs in this one, but Python code here needs full paths."""
+        The bot's actual working directory never changes. run() now changes each run command's working directory. 
+        NOTE: because the bot doesn't actually change directories, it can't use relative paths directly outside of run() after cd()
+        """
         await self.debug(ctx, "Changing path to `" + path + "`")
         new_dir = os.path.normpath(os.path.join(_working_dir.get(), path))
         if not os.path.isdir(new_dir):
