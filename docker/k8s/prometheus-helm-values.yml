@@ -21,8 +21,55 @@
 kubeProxy:
   enabled: false
 
+# Requests are the usual working set (10 days to 2026-12-26). Prometheus peaks at 1.7 GiB.
+prometheusOperator:
+  priorityClassName: monumenta-infra
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  prometheusConfigReloader:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+
+kube-state-metrics:
+  priorityClassName: monumenta-infra
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+prometheus-node-exporter:
+  priorityClassName: monumenta-infra
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 500m
+      memory: 128Mi
+
 prometheus:
   prometheusSpec:
+    priorityClassName: monumenta-infra
+    resources:
+      requests:
+        cpu: 100m
+        memory: 1280Mi
+      limits:
+        cpu: "4"
+        memory: 4Gi
     storageSpec:
       volumeClaimTemplate:
         spec:
@@ -35,6 +82,14 @@ prometheus:
               storage: 50Gi
 alertmanager:
   alertmanagerSpec:
+    priorityClassName: monumenta-infra
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
     storage:
       volumeClaimTemplate:
         spec:
@@ -47,6 +102,22 @@ alertmanager:
               storage: 50Gi
 
 grafana:
+  priorityClassName: monumenta-infra
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      cpu: "2"
+      memory: 1Gi
+  sidecar:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 96Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
   persistence:
     enabled: true
     type: pvc

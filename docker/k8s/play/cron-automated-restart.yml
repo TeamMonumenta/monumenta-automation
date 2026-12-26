@@ -13,6 +13,8 @@ spec:
   concurrencyPolicy: Replace
   jobTemplate:
     spec:
+      # Takes about 17 minutes
+      activeDeadlineSeconds: 7200
       template:
         metadata:
           labels:

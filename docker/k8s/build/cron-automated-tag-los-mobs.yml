@@ -11,6 +11,7 @@ spec:
   concurrencyPolicy: Replace
   jobTemplate:
     spec:
+      activeDeadlineSeconds: 7200
       template:
         metadata:
           labels:

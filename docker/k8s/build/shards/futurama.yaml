@@ -163,11 +163,12 @@ spec:
         resources:
           # Hugepages: JAVA_MEM + JAVA_MEM/64 + JAVA_MEM/256 + JAVA_CODE_CACHE (default 400) + 64
           #   = 3072 + 48 + 12 + 400 + 64 = 3596Mi. Not generated from the chart; keep in step.
-          # Memory: peak 3.9 GiB working set (10 days to 2026-12-05) with the 3G heap in normal memory,
-          # from -XX:+UseTransparentHugePages before this image; ~0.9 GiB without it.
+          # Memory: ~550 MiB working set most of the time, 1.1 GiB peak (2026-12-24 to 2026-12-26).
           limits:
+            cpu: "4"
             memory: 2Gi
             hugepages-2Mi: 3596Mi
           requests:
-            memory: 1024Mi
+            cpu: 50m
+            memory: 896Mi
             hugepages-2Mi: 3596Mi

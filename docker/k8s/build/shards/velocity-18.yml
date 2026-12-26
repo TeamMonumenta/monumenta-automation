@@ -71,8 +71,6 @@ spec:
           value: "512M"
         - name: "JAVA_CODE_CACHE"
           value: "128M"
-        - name: "JAVA_META_MEM"
-          value: "128M"
         - name: "JAVA_JAR"
           value: "velocity.jar"
         - name: "SERVER_DIR"
