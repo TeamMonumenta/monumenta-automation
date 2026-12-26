@@ -17,8 +17,18 @@
 #
 # Then apply the prometheus-monitors.yml file
 #
+# Alerts reach Discord once this secret holds the channel's webhook:
+# kubectl -n default create secret generic alertmanager-discord --from-literal=url='https://discord.com/api/webhooks/...'
+#
 
 kubeProxy:
+  enabled: false
+# These only listen on m17's localhost, so scraping them always fails
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
   enabled: false
 
 prometheus:
@@ -45,6 +55,9 @@ alertmanager:
           resources:
             requests:
               storage: 50Gi
+    # By default the operator only lets monumenta-discord (prometheus-monitors.yml) see alerts about its own namespace
+    alertmanagerConfigMatcherStrategy:
+      type: None
 
 grafana:
   persistence:
@@ -56,3 +69,61 @@ grafana:
     size: 20Gi
     finalizers:
       - kubernetes.io/pvc-protection
+
+# An alert belongs here if somebody should act on it. Try a new expression on the past days in Prometheus first.
+additionalPrometheusRulesMap:
+  monumenta:
+    groups:
+      - name: monumenta
+        rules:
+          - alert: OutOfMemoryKill
+            expr: increase(node_vmstat_oom_kill[10m]) > 0
+            labels: &notify
+              notify: discord
+            annotations:
+              summary: 'A process on {{ $labels.instance }} was killed for lack of memory, its container''s limit or the whole host''s. On the host: journalctl -k | grep -i oom'
+          - alert: HeapNearlyFull
+            expr: >-
+              1 - max by (namespace, container) (max_over_time(mc_jvm_memory{namespace="play", type="free"}[15m]))
+              / max by (namespace, container) (mc_jvm_memory{namespace="play", type="max"}) > 0.85
+            for: 5m
+            labels: *notify
+            annotations:
+              summary: '{{ $labels.container }}: the Java heap has been {{ $value | humanizePercentage }} full or more for 15 minutes'
+          - alert: FullGarbageCollections
+            expr: sum by (namespace, container) (increase(mc_jvm_gc_collection_seconds_count{namespace="play", gc="G1 Old Generation"}[5m])) > 3
+            labels: *notify
+            annotations:
+              summary: '{{ $labels.container }}: {{ $value | humanize }} full garbage collections in 5 minutes, it is out of heap'
+          - alert: CpuAtLimit
+            expr: >-
+              max by (namespace, container) (rate(container_cpu_usage_seconds_total{namespace="play", container!~"|POD|automation-bot|cron.*"}[5m]))
+              / max by (namespace, container) (kube_pod_container_resource_limits{namespace="play", resource="cpu"}) > 0.9
+            for: 20m
+            keep_firing_for: 15m
+            labels: *notify
+            annotations:
+              summary: '{{ $labels.container }}: at its CPU limit for 20 minutes. If it is a shard or proxy, a thread dump shows what is busy: kubectl -n play exec deploy/{{ $labels.container }} -- jcmd 1 Thread.print'
+          - alert: MemoryNearLimit
+            expr: >-
+              max by (namespace, container) (container_memory_rss{namespace="play", container!~"|POD|automation-bot|cron.*"})
+              / max by (namespace, container) (kube_pod_container_resource_limits{namespace="play", resource="memory"}) > 0.9
+            for: 10m
+            labels: *notify
+            annotations:
+              summary: '{{ $labels.container }}: {{ $value | humanizePercentage }} of its memory limit (outside the heap), it is killed at 100%'
+          - alert: NodeMemoryLow
+            expr: node_memory_MemAvailable_bytes < 8 * 2^30
+            for: 5m
+            labels: *notify
+            annotations:
+              summary: '{{ $labels.instance }}: only {{ $value | humanize1024 }}B of memory available'
+          - alert: PlayDeploymentDown
+            # An average, because redis and mysql count as available for a moment each time they restart
+            expr: >-
+              kube_deployment_spec_replicas{namespace="play"} > 0
+              and on (namespace, deployment) avg_over_time(kube_deployment_status_replicas_available{namespace="play"}[15m]) < 0.5
+            for: 10m
+            labels: *notify
+            annotations:
+              summary: '{{ $labels.deployment }} in play is down, or keeps restarting'
