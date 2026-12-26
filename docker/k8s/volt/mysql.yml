@@ -54,6 +54,7 @@ spec:
       labels:
         app: mysql
     spec:
+      priorityClassName: monumenta-volt-data
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -85,6 +86,10 @@ spec:
         - name: mysql-config
           mountPath: /etc/mysql/conf.d
         resources:
+          # Peak 269 MiB working set (10 days to 2026-12-26).
+          requests:
+            cpu: 100m
+            memory: 320Mi
           limits:
             memory: 2Gi
             cpu: "2"

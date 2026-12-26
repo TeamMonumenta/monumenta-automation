@@ -114,6 +114,14 @@ spec:
         image: ghcr.io/teammonumenta/monumenta-automation/monumenta-automation-bot
         tty: false
         stdin: false
+        resources:
+          # ~150 MiB most of the time, 7.1 GiB peak RSS and up to 4 cores (10 days to 2026-12-26).
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: "12"
+            memory: 16Gi
         volumeMounts:
         - name: nfs-data
           mountPath: /home/epic/project_epic
@@ -131,6 +139,3 @@ spec:
           mountPath: /home/epic/5_SCRATCH
         - name: secret-config
           mountPath: /home/epic/.monumenta_bot
-        resources:
-          limits:
-            cpu: "12"
