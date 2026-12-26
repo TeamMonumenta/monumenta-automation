@@ -2469,9 +2469,9 @@ Must be run before starting the update on the play server
 
             # Worlds copied from each overworld shard into the bundle
             overworld_worlds = {
-                "valley": ["Project_Epic-valley", "azacor", "koal", "sanctum", "snowspirit", "verdant", "quests"],
-                "isles": ["Project_Epic-isles", "mist", "remorse", "quests"],
-                "ring": ["Project_Epic-ring", "ampedcoven", "aurora", "godspore", "intruder", "land_of_storms", "portal", "quests", "ruin", "skr"],
+                "valley": ["Project_Epic-valley", "azacor", "koal", "sanctum", "snowspirit", "verdant", "quests", "valleyinstancedquests"],
+                "isles": ["Project_Epic-isles", "mist", "remorse", "quests", "islesinstancedquests"],
+                "ring": ["Project_Epic-ring", "ampedcoven", "aurora", "godspore", "intruder", "land_of_storms", "portal", "quests", "ruin", "skr", "ringinstancedquests"],
             }
 
             await self.clear_tmpreset(ctx)
