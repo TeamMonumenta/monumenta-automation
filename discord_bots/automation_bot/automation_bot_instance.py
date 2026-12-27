@@ -9,6 +9,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -944,6 +945,11 @@ class AutomationBotInstance(commands.Cog):
         delete_after=None, nonce=None, allowed_mentions=None, reference=None,
         mention_author=None, view=None, suppress_embeds=False, silent=False, poll=None
     ):
+        """Sends a message, retrying for 10 minutes if Discord has trouble or can't be reached"""
+        if nonce is None:
+            # Discord ignores a message with the same nonce as a recent one, so a retry doesn't post twice.
+            # discord.py would pick a new nonce for each try.
+            nonce = secrets.randbits(64)
         tz = timezone.utc
         abort_timestamp = datetime.now(tz) + timedelta(minutes=10)
         attempts = 1
@@ -955,8 +961,9 @@ class AutomationBotInstance(commands.Cog):
                     mention_author=mention_author, view=view, suppress_embeds=suppress_embeds, silent=silent, poll=poll
                 )
                 return
-            except discord.errors.DiscordServerError:
-                if datetime.now(tz) >= abort_timestamp:
+            except (discord.errors.DiscordServerError, aiohttp.ClientError, OSError):
+                # discord.py closes the files after the first try, so they can't be sent again
+                if file or files or datetime.now(tz) >= abort_timestamp:
                     raise
                 await asyncio.sleep(min(60, 5 * attempts))
                 attempts += 1
