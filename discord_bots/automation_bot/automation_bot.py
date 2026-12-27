@@ -109,6 +109,8 @@ class AutomationBot(commands.Bot):
         if self.instance is None:
             self.instance = AutomationBotInstance(self, self.rreact)
             await bot.add_cog(self.instance, guilds=[discord.Object(id=config.GUILD_ID)])
+            # Before listening for commands, so that what they schedule isn't taken for something to resume
+            self.instance.resume_scheduled()
 
             for channel_id in config.CHANNELS:
                 try:

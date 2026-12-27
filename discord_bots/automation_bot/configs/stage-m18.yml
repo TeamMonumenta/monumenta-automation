@@ -176,6 +176,7 @@ commands:
     - remind me
     - restart
     - run test raffle
+    - schedule
     - select
     - sendcommand
     - set score
@@ -183,7 +184,6 @@ commands:
     - start
     - stop
     - stop and backup
-    - stop at
     - test
     - testpriv
     - testunpriv
@@ -233,6 +233,7 @@ permissions:
             - "+broadcastcommand"
             - "+broadcastminecraftcommand"
             - "+broadcastproxycommand"
+            - "+schedule"
             - "+sendcommand"
             - "+get score"
             - "+list bots"
@@ -253,7 +254,6 @@ permissions:
             - "+restart"
             - "+set score"
             - "+start"
-            - "+stop at"
             - "+stop"
             - "+test"
             - "+testpriv"
