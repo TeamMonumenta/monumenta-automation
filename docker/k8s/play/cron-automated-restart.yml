@@ -13,7 +13,7 @@ spec:
   concurrencyPolicy: Replace
   jobTemplate:
     spec:
-      # Takes about 17 minutes
+      # In case it hangs. It normally takes about 17 minutes.
       activeDeadlineSeconds: 7200
       template:
         metadata:

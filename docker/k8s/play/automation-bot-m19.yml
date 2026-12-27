@@ -65,7 +65,7 @@ spec:
         tty: false
         stdin: false
         resources:
-          # ~180 MiB most of the time, 2.6 GiB peak RSS during the weekly update (10 days to 2026-12-26).
+          # Usually ~180 MiB, peaked at 2.6 GiB RSS during the weekly update (10 days to 2026-12-26)
           requests:
             cpu: 100m
             memory: 256Mi

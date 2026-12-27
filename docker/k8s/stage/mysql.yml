@@ -86,7 +86,7 @@ spec:
         - name: mysql-config
           mountPath: /etc/mysql/conf.d
         resources:
-          # Peak 978 MiB working set (10 days to 2026-12-26).
+          # Peaked at 978 MiB (10 days to 2026-12-26)
           requests:
             cpu: 100m
             memory: 1088Mi

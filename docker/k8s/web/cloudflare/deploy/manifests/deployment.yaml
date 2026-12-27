@@ -26,7 +26,7 @@ spec:
                 fieldRef:
                   fieldPath: metadata.namespace
           resources:
-            # Peak 34 MiB working set (10 days to 2026-12-26).
+            # Peaked at 34 MiB (10 days to 2026-12-26)
             limits:
               cpu: 500m
               memory: 128Mi

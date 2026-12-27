@@ -115,7 +115,7 @@ spec:
         tty: false
         stdin: false
         resources:
-          # ~150 MiB most of the time, 7.1 GiB peak RSS and up to 4 cores (10 days to 2026-12-26).
+          # Usually ~150 MiB, peaked at 7.1 GiB RSS and 4 cores (10 days to 2026-12-26)
           requests:
             cpu: 100m
             memory: 256Mi

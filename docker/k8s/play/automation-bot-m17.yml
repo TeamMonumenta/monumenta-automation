@@ -65,10 +65,10 @@ spec:
         tty: false
         stdin: false
         resources:
-          # ~190 MiB most of the time. 43.7 GiB peak RSS during the weekly update, while the
-          # play shards are stopped (10 days to 2026-12-26). The update peak grows with world size.
+          # Usually ~190 MiB, peaked at 43.7 GiB RSS during the weekly update (10 days to 2026-12-26).
+          # That grows with the size of the worlds.
           #
-          # No CPU limit: it uses up to 60 cores during the update, with nothing else running.
+          # No CPU limit. The update uses up to 60 cores, but the play shards are stopped then.
           requests:
             cpu: 100m
             memory: 256Mi

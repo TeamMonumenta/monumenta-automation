@@ -28,7 +28,7 @@ spec:
   selector:
     matchLabels:
       app: redisbackup
-  # Normally scaled to 0. Applying this file stops it if it is running.
+  # Normally off. Applying this file stops it if it's running.
   replicas: 0
   strategy:
     type: Recreate
@@ -62,7 +62,7 @@ spec:
           mountPath: /usr/local/etc/redis/
         command: [ "redis-server", "/usr/local/etc/redis/redis.conf" ]
         resources:
-          # Loads the same data as play/redis, so the same request and no memory limit.
+          # Same request as play redis and no memory limit, because it loads the same data
           requests:
             cpu: "1"
             memory: 20Gi
