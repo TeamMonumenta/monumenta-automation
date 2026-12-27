@@ -17,7 +17,7 @@
 #
 # Then apply the prometheus-monitors.yml file
 #
-# Alerts reach Discord once this secret holds the channel's webhook:
+# To get alerts in Discord, put the channel's webhook in this secret:
 # kubectl -n default create secret generic alertmanager-discord --from-literal=url='https://discord.com/api/webhooks/...'
 #
 
@@ -31,7 +31,7 @@ kubeControllerManager:
 kubeScheduler:
   enabled: false
 
-# Requests are the usual working set (10 days to 2026-12-26). Prometheus peaks at 1.7 GiB.
+# Memory requests in this file are what each pod normally uses (10 days to 2026-12-26). Prometheus peaked at 1.7 GiB.
 prometheusOperator:
   priorityClassName: monumenta-infra
   resources:
@@ -110,7 +110,8 @@ alertmanager:
           resources:
             requests:
               storage: 50Gi
-    # By default the operator only lets monumenta-discord (prometheus-monitors.yml) see alerts about its own namespace
+    # Without this, monumenta-discord (prometheus-monitors.yml) only gets alerts about the default namespace,
+    # so nothing about play would reach Discord
     alertmanagerConfigMatcherStrategy:
       type: None
 
@@ -141,7 +142,8 @@ grafana:
     finalizers:
       - kubernetes.io/pvc-protection
 
-# An alert belongs here if somebody should act on it. Try a new expression on the past days in Prometheus first.
+# Only add alerts that somebody should act on. Run new ones over the past few days in Prometheus first, to see how
+# often they would have gone off.
 additionalPrometheusRulesMap:
   monumenta:
     groups:
@@ -190,7 +192,8 @@ additionalPrometheusRulesMap:
             annotations:
               summary: '{{ $labels.instance }}: only {{ $value | humanize1024 }}B of memory available'
           - alert: PlayDeploymentDown
-            # An average, because redis and mysql count as available for a moment each time they restart
+            # Averaged because a crashing redis or mysql counts as available for a moment after each restart,
+            # which would reset the 10 minutes
             expr: >-
               kube_deployment_spec_replicas{namespace="play"} > 0
               and on (namespace, deployment) avg_over_time(kube_deployment_status_replicas_available{namespace="play"}[15m]) < 0.5

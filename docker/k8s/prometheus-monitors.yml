@@ -104,8 +104,8 @@ spec:
 
 ---
 
-# Only alerts labelled notify=discord (prometheus-helm-values.yml) and the few chart alerts named here reach Discord.
-# The rest can be seen in Prometheus.
+# Discord only gets the alerts labelled notify=discord in prometheus-helm-values.yml and the chart's alerts named
+# here. The rest only show up in Prometheus.
 apiVersion: monitoring.coreos.com/v1alpha1
 kind: AlertmanagerConfig
 metadata:
