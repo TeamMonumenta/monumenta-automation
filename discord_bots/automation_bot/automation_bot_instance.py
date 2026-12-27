@@ -3448,9 +3448,11 @@ Archives the previous stage server contents under 0_PREVIOUS '''
             await self.cd(ctx, f"{self._server_dir}")
             await self.run(ctx, [os.path.join(_top_level, "utility_code/sync_mysql.sh"), self._k8s.namespace], displayOutput=True)
 
-            # Note that this needs to be fairly long after starting redis to give it time to load
-            # Unfortunately, this means we need to add an artificial wait here, since we just pulled redis and can't pull it earlier in the process
-            await asyncio.sleep(300)
+            await self.display(ctx, "Waiting for redis to load...")
+            async with asyncio.timeout(600):
+                # Until it has loaded everything, redis answers with an error instead of PONG
+                while "PONG" not in await self.run(ctx, "redis-cli -h redis ping", ret=None, suppressStdErr=True):
+                    await asyncio.sleep(5)
 
             await self.display(ctx, "Truncating playerdata history...")
             await self.run(ctx, [os.path.join(_top_level, "rust/bin/redis_truncate_playerdata"), 'redis://redis/', 'play', '1'], displayOutput=True)
@@ -3540,7 +3542,8 @@ Archives the previous stage server contents under 0_PREVIOUS '''
         shards_str = " ".join(message["shards"])
         await self.display(ctx, f"Got stage request for shards:\n> {shards_str}")
         await self.cd(ctx, f"{self._server_dir}")
-        await self.run(ctx, ["bash", "-c", f"tar cf - {shards_str} | lz4 | nc -N {message['address']} {message['port']}"])
+        # Block history isn't needed on stage and is a large part of the data. CoreProtect makes a new database when it's missing
+        await self.run(ctx, ["bash", "-c", f"tar cf - --exclude='*/plugins/CoreProtect/database.db*' {shards_str} | lz4 | nc -N {message['address']} {message['port']}"])
         await self.display(ctx, "Completed sending stage data")
 
     async def action_update_items(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
