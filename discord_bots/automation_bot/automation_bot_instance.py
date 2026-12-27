@@ -3029,7 +3029,6 @@ DELETES DUNGEON CORE PROTECT DATA'''
             await self.display(ctx, "Saving valley warps, ops, and banned players")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/valley/plugins/")
             await self.fast_delete(ctx, "/home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps")
-            await self.fast_copy(ctx, "/home/epic/4_SHARED/project_epic_build_template.tgz", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz")
             await self.fast_copy(ctx, f"{self._shards['valley']}/banned-ips.json", "/home/epic/4_SHARED/op-ban-sync/valley/")
             await self.fast_copy(ctx, f"{self._shards['valley']}/banned-players.json", "/home/epic/4_SHARED/op-ban-sync/valley/")
             await self.fast_copy(ctx, f"{self._shards['valley']}/ops.json", "/home/epic/4_SHARED/op-ban-sync/valley/")
