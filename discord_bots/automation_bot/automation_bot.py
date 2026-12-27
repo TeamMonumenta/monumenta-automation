@@ -15,7 +15,7 @@ from discord.ext import commands
 from discord.ext import tasks
 
 from config import Config
-from automation_bot_lib import split_string
+from automation_bot_lib import split_string, typing_indicator
 from automation_bot_instance import AutomationBotInstance
 
 # TODO: This is ugly and needs updating if we ever move this file
@@ -243,7 +243,8 @@ class AutomationBot(commands.Bot):
         if channel_handler is not None:
             try:
                 ctx = await self.get_context(message)
-                await channel_handler.handle_message(ctx, message)
+                with typing_indicator(ctx):
+                    await channel_handler.handle_message(ctx, message)
             except LockoutException:
                 await channel_handler.display(ctx, 'There is a lockout preventing that action')
             except KubernetesWaitTimeout as e:

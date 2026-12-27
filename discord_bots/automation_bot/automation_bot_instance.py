@@ -1070,10 +1070,9 @@ class AutomationBotInstance(commands.Cog):
             if opt_lockout:
                 raise opt_lockout.as_discord_exception()
 
-        async with ctx.typing():
-            await self.debug(ctx, f"Stopping shards [{','.join(shards)}]...")
-            await self._k8s.stop(shards, wait=wait)
-            await self.debug(ctx, f"Stopped shards [{','.join(shards)}]")
+        await self.debug(ctx, f"Stopping shards [{','.join(shards)}]...")
+        await self._k8s.stop(shards, wait=wait)
+        await self.debug(ctx, f"Stopped shards [{','.join(shards)}]")
 
     async def start(self, ctx: discord.ext.commands.Context, shards, wait=True, owner=None, wait_heartbeat=False):
         """Start shards"""
@@ -1086,44 +1085,43 @@ class AutomationBotInstance(commands.Cog):
             if opt_lockout:
                 raise opt_lockout.as_discord_exception()
 
-        async with ctx.typing():
-            await self.debug(ctx, f"Starting shards [{','.join(shards)}]...")
-            k8_task = asyncio.create_task(self._k8s.start(shards, wait=wait))
+        await self.debug(ctx, f"Starting shards [{','.join(shards)}]...")
+        k8_task = asyncio.create_task(self._k8s.start(shards, wait=wait))
 
-            heartbeat_waiting_set = set(shards) - config.HEARTBEAT_FREE_SHARDS
-            if (
-                wait and wait_heartbeat and heartbeat_waiting_set and
-                self._socket is not None and config.RABBITMQ and config.RABBITMQ.get("track_heartbeats", False)
-            ):
-                try:
-                    async with asyncio.timeout(300):
-                        while heartbeat_waiting_set - set(self._socket.remote_heartbeats()):
-                            await asyncio.sleep(1)
-                            if k8_task.done() and k8_task.exception():
-                                # Kubernetes gave up (say, no room to schedule a shard); no heartbeat is coming
-                                await k8_task  # Re-raise exception
-                except TimeoutError:
-                    if k8_task:
-                        await k8_task
+        heartbeat_waiting_set = set(shards) - config.HEARTBEAT_FREE_SHARDS
+        if (
+            wait and wait_heartbeat and heartbeat_waiting_set and
+            self._socket is not None and config.RABBITMQ and config.RABBITMQ.get("track_heartbeats", False)
+        ):
+            try:
+                async with asyncio.timeout(300):
+                    while heartbeat_waiting_set - set(self._socket.remote_heartbeats()):
+                        await asyncio.sleep(1)
+                        if k8_task.done() and k8_task.exception():
+                            # Kubernetes gave up (say, no room to schedule a shard); no heartbeat is coming
+                            await k8_task  # Re-raise exception
+            except TimeoutError:
+                if k8_task:
+                    await k8_task
 
-                    still_waiting = heartbeat_waiting_set - set(self._socket.remote_heartbeats())
-                    started_shards = []
-                    for shard in shards:
-                        if shard not in still_waiting:
-                            started_shards.append(shard)
+                still_waiting = heartbeat_waiting_set - set(self._socket.remote_heartbeats())
+                started_shards = []
+                for shard in shards:
+                    if shard not in still_waiting:
+                        started_shards.append(shard)
 
-                    lines = []
-                    if still_waiting:
-                        lines.append(f"Timed out waiting for shards [{','.join(sorted(still_waiting))}]")
-                    if started_shards:
-                        lines.append(f"Started shards [{','.join(started_shards)}]")
-                    await self.display(ctx, "\n".join(lines))
-                    raise
+                lines = []
+                if still_waiting:
+                    lines.append(f"Timed out waiting for shards [{','.join(sorted(still_waiting))}]")
+                if started_shards:
+                    lines.append(f"Started shards [{','.join(started_shards)}]")
+                await self.display(ctx, "\n".join(lines))
+                raise
 
-            if k8_task:
-                await k8_task
+        if k8_task:
+            await k8_task
 
-            await self.debug(ctx, f"Started shards [{','.join(shards)}]")
+        await self.debug(ctx, f"Started shards [{','.join(shards)}]")
 
     async def restart(self, ctx: discord.ext.commands.Context, shards, wait=True, owner=None, wait_heartbeat=False):
         """Restart shards"""
@@ -1136,63 +1134,62 @@ class AutomationBotInstance(commands.Cog):
             if opt_lockout:
                 raise opt_lockout.as_discord_exception()
 
-        async with ctx.typing():
-            await self.debug(ctx, f"Restarting shards [{','.join(shards)}]...")
-            k8_task = asyncio.create_task(self._k8s.restart(shards, wait=wait))
+        await self.debug(ctx, f"Restarting shards [{','.join(shards)}]...")
+        k8_task = asyncio.create_task(self._k8s.restart(shards, wait=wait))
 
-            heartbeat_waiting_set = set(shards) - config.HEARTBEAT_FREE_SHARDS
-            if (
-                wait and wait_heartbeat and heartbeat_waiting_set and
-                self._socket is not None and config.RABBITMQ and config.RABBITMQ.get("track_heartbeats", False)
-            ):
-                await self.debug(ctx, f"Restarting shards: waiting for [{','.join(heartbeat_waiting_set)}]")
-                stopping_set = set(heartbeat_waiting_set)
-                starting_set = set()
-                try:
-                    async with asyncio.timeout(300):
-                        while heartbeat_waiting_set:
-                            await asyncio.sleep(1)
-                            if k8_task.done() and k8_task.exception():
-                                # Kubernetes gave up (say, no room to schedule a shard); no heartbeat is coming
-                                await k8_task  # Re-raise exception
-                            current_heartbeats = set(self._socket.remote_heartbeats())
+        heartbeat_waiting_set = set(shards) - config.HEARTBEAT_FREE_SHARDS
+        if (
+            wait and wait_heartbeat and heartbeat_waiting_set and
+            self._socket is not None and config.RABBITMQ and config.RABBITMQ.get("track_heartbeats", False)
+        ):
+            await self.debug(ctx, f"Restarting shards: waiting for [{','.join(heartbeat_waiting_set)}]")
+            stopping_set = set(heartbeat_waiting_set)
+            starting_set = set()
+            try:
+                async with asyncio.timeout(300):
+                    while heartbeat_waiting_set:
+                        await asyncio.sleep(1)
+                        if k8_task.done() and k8_task.exception():
+                            # Kubernetes gave up (say, no room to schedule a shard); no heartbeat is coming
+                            await k8_task  # Re-raise exception
+                        current_heartbeats = set(self._socket.remote_heartbeats())
 
-                            just_stopped = stopping_set - current_heartbeats
-                            if just_stopped:
-                                await self.debug(ctx, f"Restarting shards: detected stop for [{','.join(just_stopped)}]")
-                            starting_set |= just_stopped
-                            stopping_set -= just_stopped
+                        just_stopped = stopping_set - current_heartbeats
+                        if just_stopped:
+                            await self.debug(ctx, f"Restarting shards: detected stop for [{','.join(just_stopped)}]")
+                        starting_set |= just_stopped
+                        stopping_set -= just_stopped
 
-                            just_started = starting_set & current_heartbeats
-                            if just_started:
-                                await self.debug(ctx, f"Restarting shards: detected start for [{','.join(just_started)}]")
-                            starting_set -= just_started
-                            heartbeat_waiting_set -= just_started
-                except TimeoutError:
-                    if k8_task:
-                        await self.debug(ctx, f"Restarting shards: Timed out; awaiting k8 task")
-                        await k8_task
+                        just_started = starting_set & current_heartbeats
+                        if just_started:
+                            await self.debug(ctx, f"Restarting shards: detected start for [{','.join(just_started)}]")
+                        starting_set -= just_started
+                        heartbeat_waiting_set -= just_started
+            except TimeoutError:
+                if k8_task:
+                    await self.debug(ctx, f"Restarting shards: Timed out; awaiting k8 task")
+                    await k8_task
 
-                    started_shards = []
-                    for shard in shards:
-                        if shard not in heartbeat_waiting_set:
-                            started_shards.append(shard)
+                started_shards = []
+                for shard in shards:
+                    if shard not in heartbeat_waiting_set:
+                        started_shards.append(shard)
 
-                    lines = []
-                    if heartbeat_waiting_set:
-                        lines.append(f"Timed out waiting for shards [{','.join(heartbeat_waiting_set)}]")
-                    if started_shards:
-                        lines.append(f"Restarted shards [{','.join(started_shards)}]")
-                    lines = "\n".join(lines)
-                    await self.debug(ctx, lines)
-                    await self.display(ctx, lines)
-                    raise
+                lines = []
+                if heartbeat_waiting_set:
+                    lines.append(f"Timed out waiting for shards [{','.join(heartbeat_waiting_set)}]")
+                if started_shards:
+                    lines.append(f"Restarted shards [{','.join(started_shards)}]")
+                lines = "\n".join(lines)
+                await self.debug(ctx, lines)
+                await self.display(ctx, lines)
+                raise
 
-            if k8_task:
-                await self.debug(ctx, f"Restarting shards: Success; awaiting k8 task")
-                await k8_task
+        if k8_task:
+            await self.debug(ctx, f"Restarting shards: Success; awaiting k8 task")
+            await k8_task
 
-            await self.debug(ctx, f"Restarted shards [{','.join(shards)}]")
+        await self.debug(ctx, f"Restarted shards [{','.join(shards)}]")
 
     def get_raffle_seed(self):
         '''Returns a raffle seed'''
