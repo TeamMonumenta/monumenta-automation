@@ -1042,18 +1042,24 @@ class AutomationBotInstance(commands.Cog):
         return stdout
 
     async def fast_copy(self, ctx: discord.ext.commands.Context, src, dst):
-        """Copies a file or folder. If dst is an existing folder, the copy goes inside it
+        """Copies a file or folder to dst. If dst ends with a slash, the copy goes inside that folder and keeps its name"""
+        if dst.endswith("/"):
+            dst += os.path.basename(src.rstrip("/"))
 
-If src ends with a slash, dst must not exist yet, because cp and rsync would put the files in different places"""
         # dst may not exist yet, but the folder it goes in does. A missing src is reported by the copy itself
         filesystems = await self.run(ctx, ["stat", "-f", "-c", "%T", src, os.path.dirname(dst) or "."], ret=(0, 1), suppressStdErr=True)
         if "nfs" in filesystems.split():
             # Between servers, cp takes 3 times as long as rsync on small files, and a bit longer on large ones
+            full_src = os.path.join(_working_dir.get(), src)
+            if os.path.isdir(full_src) and not os.path.islink(full_src):
+                # Without a slash, rsync would make another folder inside dst
+                src = src.rstrip("/") + "/"
             await self.run(ctx, ["rsync", "-a", src, dst])
         else:
             # On ZFS, cp makes the copy share the original's blocks (block cloning), so hardly any data is read or written.
             # rsync can't do that and takes several times as long on worlds.
-            await self.run(ctx, ["cp", "-af", src, dst])
+            # -T is for when dst is a folder that already exists. Without it, cp would make another folder inside dst
+            await self.run(ctx, ["cp", "-afT", src, dst])
 
     async def fast_delete(self, ctx: discord.ext.commands.Context, doomed):
         """Deletes a file or folder, if it exists"""
