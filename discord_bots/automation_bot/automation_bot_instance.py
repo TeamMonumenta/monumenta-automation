@@ -1041,19 +1041,38 @@ class AutomationBotInstance(commands.Cog):
 
         return stdout
 
-    async def fast_copy(self, ctx: discord.ext.commands.Context, src, dst, ret=0, displayOutput=False, suppressStdErr=False, streamOutput=False):
-        """Copy a file or folder as quickly as possible"""
-        await self.run(ctx, ["rsync", "-a", "--delete", "--force", src, dst], ret=ret, displayOutput=displayOutput, suppressStdErr=suppressStdErr, streamOutput=streamOutput)
+    async def fast_copy(self, ctx: discord.ext.commands.Context, src, dst):
+        """Copies a file or folder to dst. If dst ends with a slash, the copy goes inside that folder and keeps its name"""
+        if dst.endswith("/"):
+            dst += os.path.basename(src.rstrip("/"))
 
-    async def fast_delete(self, ctx: discord.ext.commands.Context, doomed, ret=0, displayOutput=False, suppressStdErr=False, streamOutput=False):
-        """Copy a file or folder as quickly as possible"""
+        # dst may not exist yet, but the folder it goes in does. A missing src is reported by the copy itself
+        filesystems = await self.run(ctx, ["stat", "-f", "-c", "%T", src, os.path.dirname(dst) or "."], ret=(0, 1), suppressStdErr=True)
+        if "nfs" in filesystems.split():
+            # Between servers, cp takes 3 times as long as rsync on small files, and a bit longer on large ones
+            full_src = os.path.join(_working_dir.get(), src)
+            if os.path.isdir(full_src) and not os.path.islink(full_src):
+                # Without a slash, rsync would make another folder inside dst
+                src = src.rstrip("/") + "/"
+            await self.run(ctx, ["rsync", "-a", src, dst])
+        else:
+            # On ZFS, cp makes the copy share the original's blocks (block cloning), so hardly any data is read or written.
+            # rsync can't do that and takes several times as long on worlds.
+            # -T is for when dst is a folder that already exists. Without it, cp would make another folder inside dst
+            await self.run(ctx, ["cp", "-afT", src, dst])
+
+    async def fast_delete(self, ctx: discord.ext.commands.Context, doomed):
+        """Deletes a file or folder, if it exists"""
+        # cd() only changes the directory that run() uses, so a relative path has to be resolved before python looks at it
+        # With a slash at the end, a link to a folder would count as the folder, and what it points to would be deleted
+        doomed = os.path.join(_working_dir.get(), doomed).rstrip("/")
         if os.path.isdir(doomed) and not os.path.islink(doomed):
-            # rsync is about 3x faster than other options to delete folder contents - but leaves the folder intact, so requires a separate command to finsih the job
-            await self.fast_copy(ctx, "/home/epic/5_SCRATCH/empty/", doomed, ret=ret, displayOutput=displayOutput, suppressStdErr=suppressStdErr, streamOutput=streamOutput)
-            await self.run(ctx, ["rmdir", doomed], ret=ret, displayOutput=displayOutput, suppressStdErr=suppressStdErr, streamOutput=streamOutput)
-            return
-        # Either a file or empty folder
-        await self.run(ctx, ["rm", "-rf", doomed], ret=ret, displayOutput=displayOutput, suppressStdErr=suppressStdErr, streamOutput=streamOutput)
+            # Syncing from an empty folder deletes everything inside, but keeps the folder itself
+            with tempfile.TemporaryDirectory() as empty:
+                await self.run(ctx, ["rsync", "-r", "--delete", f"{empty}/", f"{doomed}/"])
+            await self.run(ctx, ["rmdir", doomed])
+        else:
+            await self.run(ctx, ["rm", "-f", doomed])
 
     async def stop(self, ctx: discord.ext.commands.Context, shards, wait=True, owner=None, wait_heartbeat=False):
         """Stop shards"""
@@ -1282,6 +1301,12 @@ If the bot restarts first, the folder is left, and delete_leftovers_in_backgroun
         for name in sorted(os.listdir(folder)):
             if name.startswith("0_DELETING_"):
                 await self.delete_in_background(ctx, os.path.join(folder, name))
+
+    async def find_broken_links(self, ctx: discord.ext.commands.Context):
+        """Lists the broken symbolic links in the server directory, except in folders that are being deleted"""
+        # find fails if files disappear while it is looking, so it must not go into the 0_DELETING_ folders
+        folders = [os.path.join(self._server_dir, name) for name in sorted(os.listdir(self._server_dir)) if not name.startswith("0_DELETING_")]
+        await self.run(ctx, ["find", *folders, "-xtype", "l"], displayOutput=True)
 
     async def broadcast_command(self, cmd, server_type="minecraft", shard="*"):
         """Broadcasts a command to all servers"""
@@ -2349,7 +2374,7 @@ If --debug argument is specified, will not stop dungeon shard before copying
     async def clear_tmpreset(self, ctx: discord.ext.commands.Context):
         """Deletes the previous update bundle's work folder"""
         await self.display(ctx, "Cleaning up old weekly update data...")
-        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpreset", None)
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpreset")
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset")
 
     async def copy_dungeon_for_generation(self, ctx: discord.ext.commands.Context):
@@ -2652,7 +2677,7 @@ Examples:
         await self.display(ctx, f"Starting stage bundle preparation for shards: [{' '.join(shards)}]")
 
         await self.display(ctx, "Cleaning up old stage data...")
-        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpstage", None)
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpstage")
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpstage")
 
         if len(main_shards) > 0:
@@ -2715,6 +2740,7 @@ Examples:
 
         if copy_server_config:
             await self.display(ctx, "Copying server_config...")
+            await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpstage/TEMPLATE")
             await self.fast_copy(ctx, "/home/epic/project_epic/server_config", "/home/epic/5_SCRATCH/tmpstage/TEMPLATE/")
 
             if run_replacements:
@@ -2745,7 +2771,7 @@ Examples:
 You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
 
         await self.display(ctx, "Unpacking stage bundle...")
-        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpreset", None)
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpreset")
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset")
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset")
         await self.fast_copy(ctx, "/home/epic/4_SHARED/stage_bundle.tgz", "/home/epic/5_SCRATCH/tmpreset/stage_bundle.tgz")
@@ -2839,7 +2865,7 @@ You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
             await self.fast_copy(ctx, f"/home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/warps.yml", f"{self._server_dir}/{shard}/plugins/MonumentaWarps/warps.yml")
 
         await self.display(ctx, "Checking for broken symbolic links...")
-        await self.run(ctx, "find . -xtype l", displayOutput=True)
+        await self.find_broken_links(ctx)
 
         await self.display(ctx, f"`{self._name}` done. Note that this includes all worlds on overworld shards, and weekly update does not! **Make sure you wait for any other bots to finish!**")
         await self.display(ctx, message.author.mention)
@@ -2851,7 +2877,7 @@ Deletes in-progress weekly update info on the play server
 Downloads the weekly update bundle from the build server and unpacks it'''
 
         await self.display(ctx, "Unpacking update bundle...")
-        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpreset", None)
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpreset")
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset")
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset")
         await self.fast_copy(ctx, "/home/epic/4_SHARED/project_epic_build_template.tgz", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz")
@@ -3013,17 +3039,23 @@ DELETES DUNGEON CORE PROTECT DATA'''
                 return
 
         await self.display(ctx, "Deleting cache and select FAWE and CoreProtect data...")
-        async with asyncio.TaskGroup() as tg:
-            for shard in self._shards:
-                tg.create_task(self.fast_delete(ctx, f"{self._shards[shard]}/cache"))
+        dirs_to_del = []
+        for shard in self._shards:
+            dirs_to_del.append(f"{self._shards[shard]}/cache")
 
-                if shard not in ["build",]:
-                    tg.create_task(self.fast_delete(ctx, f"{self._shards[shard]}/plugins/FastAsyncWorldEdit/clipboard"))
-                    tg.create_task(self.fast_delete(ctx, f"{self._shards[shard]}/plugins/FastAsyncWorldEdit/history"))
-                    tg.create_task(self.fast_delete(ctx, f"{self._shards[shard]}/plugins/FastAsyncWorldEdit/sessions"))
+            if shard not in ["build",]:
+                dirs_to_del.append(f"{self._shards[shard]}/plugins/FastAsyncWorldEdit/clipboard")
+                dirs_to_del.append(f"{self._shards[shard]}/plugins/FastAsyncWorldEdit/history")
+                dirs_to_del.append(f"{self._shards[shard]}/plugins/FastAsyncWorldEdit/sessions")
 
-                if shard in ["tutorial",]:
-                    tg.create_task(self.fast_delete(ctx, f"{self._shards[shard]}/plugins/CoreProtect"))
+            if shard in ["tutorial",]:
+                dirs_to_del.append(f"{self._shards[shard]}/plugins/CoreProtect")
+
+        # Wait for all of them even if one fails, so nothing is still being deleted when this command stops
+        results = await asyncio.gather(*(self.fast_delete(ctx, path) for path in dirs_to_del), return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
 
         if "valley" in self._shards:
             await self.display(ctx, "Saving valley warps, ops, and banned players")
@@ -3044,7 +3076,8 @@ DELETES DUNGEON CORE PROTECT DATA'''
             await self.display(ctx, "Saving ring warps")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/ring/plugins/")
             await self.fast_delete(ctx, "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
-            await self.fast_copy(ctx, f"{self._shards['ring']}/plugins/MonumentaWarps/", "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps", ret=(0, 1,))
+            if os.path.isdir(f"{self._shards['ring']}/plugins/MonumentaWarps"):
+                await self.fast_copy(ctx, f"{self._shards['ring']}/plugins/MonumentaWarps/", "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
 
         if config.COMMON_WEEKLY_UPDATE_TASKS:
@@ -3306,14 +3339,17 @@ Skipped phases can be separated by spaces or commas, and --skip can be given mor
 
                 if os.path.isdir(f"{self._shards[shard]}/Project_Epic-valley"):
                     await self.run(ctx, f"mkdir -p {self._shards[shard]}/plugins")
+                    await self.fast_delete(ctx, f"{self._shards[shard]}/plugins/MonumentaWarps")
                     await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps/", f"{self._shards[shard]}/plugins/MonumentaWarps")
 
                 if os.path.isdir(f"{self._shards[shard]}/Project_Epic-isles"):
                     await self.run(ctx, f"mkdir -p {self._shards[shard]}/plugins")
+                    await self.fast_delete(ctx, f"{self._shards[shard]}/plugins/MonumentaWarps")
                     await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps/", f"{self._shards[shard]}/plugins/MonumentaWarps")
 
                 if os.path.isdir(f"{self._shards[shard]}/Project_Epic-ring"):
                     await self.run(ctx, f"mkdir -p {self._shards[shard]}/plugins")
+                    await self.fast_delete(ctx, f"{self._shards[shard]}/plugins/MonumentaWarps")
                     await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps/", f"{self._shards[shard]}/plugins/MonumentaWarps")
 
                 # Enable maintenance mode on all bungee shards
@@ -3328,7 +3364,7 @@ Skipped phases can be separated by spaces or commas, and --skip can be given mor
 
         if phase(23):
             await self.display(ctx, "Checking for broken symbolic links...")
-            await self.run(ctx, ["find", self._server_dir, "-path", f"{self._server_dir.rstrip('/')}/0_DELETING_*", "-prune", "-o", "-xtype", "l", "-print"], displayOutput=True)
+            await self.find_broken_links(ctx)
 
         # Also used by the backup phase below to find the snapshot to back up from
         snap = f"weekly_update_{datetime.now().strftime('%Y_%m_%d')}_post"
@@ -3814,7 +3850,7 @@ Syntax:
         # Package up the release
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpdemo")
         await self.run(ctx, ["zip", "-rq", f"/home/epic/4_SHARED/monumenta_demo/Monumenta Demo - The Halls of Wind and Blood V{version}.zip", "Monumenta Demo - The Halls of Wind and Blood"])
-        await self.fast_delete(ctx, ["Monumenta Demo - The Halls of Wind and Blood"])
+        await self.fast_delete(ctx, "Monumenta Demo - The Halls of Wind and Blood")
 
         await self.start(ctx, "white-demo", owner=message)
 
