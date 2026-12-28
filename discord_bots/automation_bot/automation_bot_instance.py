@@ -38,7 +38,7 @@ _top_level = os.path.abspath(os.path.join(_file, '../'*_file_depth))
 
 sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "../../utility_code"))
 from lib_py3.zfs_snapshot_manager import ZFSSnapshotManager
-from lib_py3.common import decode_escapes, get_discord_timestamp, int_to_ordinal
+from lib_py3.common import decode_escapes, get_discord_timestamp, int_to_ordinal, shares_mount_point
 from lib_py3.lockout import LockoutAPI
 from lib_py3.raffle import vote_raffle
 from lib_py3.lib_k8s import KubernetesManager
@@ -1043,9 +1043,13 @@ class AutomationBotInstance(commands.Cog):
 
     async def fast_copy(self, ctx: discord.ext.commands.Context, src, dst, ret=0):
         """Copies a file or folder. If dst is an existing folder, the copy goes inside it"""
-        # On ZFS, cp makes the copy share the original's blocks (block cloning), so hardly any data is read or written.
-        # rsync can't do that and takes several times as long on worlds.
-        await self.run(ctx, ["cp", "-af", src, dst], ret=ret)
+        if shares_mount_point(src, dst):
+            # On ZFS, cp makes the copy share the original's blocks (block cloning), so hardly any data is read or written.
+            # rsync can't do that and takes several times as long on worlds.
+            await self.run(ctx, ["cp", "-af", src, dst], ret=ret)
+        else:
+            # However, ZFS can't take advantage of that across mount points, especially over a network - rsync is faster for that
+            await self.run(ctx, ["rsync", "-a", "--delete", "--force", src, dst], ret=ret)
 
     async def fast_delete(self, ctx: discord.ext.commands.Context, doomed):
         """Deletes a file or folder, if it exists"""

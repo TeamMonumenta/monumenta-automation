@@ -291,6 +291,11 @@ class EqualIfUuidStr(str):
 equal_if_uuid_str = EqualIfUuidStr()
 
 
+def shares_mount_point(a, b):
+    """Returns true if two paths share the same mount point"""
+    return os.lstat(a).st_dev == os.lstat(b).st_dev
+
+
 def move_file(old, new):
     if not os.path.exists(old):
         eprint("*** {!r} does not exist, preserving original.".format(old))
