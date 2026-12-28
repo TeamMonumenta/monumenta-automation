@@ -1041,11 +1041,19 @@ class AutomationBotInstance(commands.Cog):
 
         return stdout
 
-    async def fast_copy(self, ctx: discord.ext.commands.Context, src, dst, ret=0):
-        """Copies a file or folder. If dst is an existing folder, the copy goes inside it"""
-        # On ZFS, cp makes the copy share the original's blocks (block cloning), so hardly any data is read or written.
-        # rsync can't do that and takes several times as long on worlds.
-        await self.run(ctx, ["cp", "-af", src, dst], ret=ret)
+    async def fast_copy(self, ctx: discord.ext.commands.Context, src, dst):
+        """Copies a file or folder. If dst is an existing folder, the copy goes inside it
+
+If src ends with a slash, dst must not exist yet, because cp and rsync would put the files in different places"""
+        # dst may not exist yet, but the folder it goes in does. A missing src is reported by the copy itself
+        filesystems = await self.run(ctx, ["stat", "-f", "-c", "%T", src, os.path.dirname(dst) or "."], ret=(0, 1), suppressStdErr=True)
+        if "nfs" in filesystems.split():
+            # Between servers, cp takes 3 times as long as rsync on small files, and a bit longer on large ones
+            await self.run(ctx, ["rsync", "-a", src, dst])
+        else:
+            # On ZFS, cp makes the copy share the original's blocks (block cloning), so hardly any data is read or written.
+            # rsync can't do that and takes several times as long on worlds.
+            await self.run(ctx, ["cp", "-af", src, dst])
 
     async def fast_delete(self, ctx: discord.ext.commands.Context, doomed):
         """Deletes a file or folder, if it exists"""
@@ -2726,6 +2734,7 @@ Examples:
 
         if copy_server_config:
             await self.display(ctx, "Copying server_config...")
+            await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpstage/TEMPLATE")
             await self.fast_copy(ctx, "/home/epic/project_epic/server_config", "/home/epic/5_SCRATCH/tmpstage/TEMPLATE/")
 
             if run_replacements:
@@ -3061,7 +3070,8 @@ DELETES DUNGEON CORE PROTECT DATA'''
             await self.display(ctx, "Saving ring warps")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/ring/plugins/")
             await self.fast_delete(ctx, "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
-            await self.fast_copy(ctx, f"{self._shards['ring']}/plugins/MonumentaWarps/", "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps", ret=(0, 1,))
+            if os.path.isdir(f"{self._shards['ring']}/plugins/MonumentaWarps"):
+                await self.fast_copy(ctx, f"{self._shards['ring']}/plugins/MonumentaWarps/", "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
 
         if config.COMMON_WEEKLY_UPDATE_TASKS:
