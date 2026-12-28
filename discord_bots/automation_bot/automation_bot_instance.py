@@ -3542,7 +3542,6 @@ Archives the previous stage server contents under 0_PREVIOUS '''
         shards_str = " ".join(message["shards"])
         await self.display(ctx, f"Got stage request for shards:\n> {shards_str}")
         await self.cd(ctx, f"{self._server_dir}")
-        # Block history isn't needed on stage and is a large part of the data. CoreProtect makes a new database when it's missing
         await self.run(ctx, ["bash", "-c", f"tar cf - --exclude='*/plugins/CoreProtect/database.db*' {shards_str} | lz4 | nc -N {message['address']} {message['port']}"])
         await self.display(ctx, "Completed sending stage data")
 
