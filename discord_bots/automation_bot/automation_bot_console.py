@@ -77,14 +77,6 @@ class ConsoleMessage():
         self.reactions = []
 
 
-class _NoTyping():
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *_):
-        return False
-
-
 def _attachment_name(attachment):
     """The path of a discord.File made from a path, or else the name it would have in Discord"""
     path = getattr(getattr(attachment, "fp", None), "name", None)
@@ -110,9 +102,6 @@ class ConsoleContext():
         stamp = f"[{elapsed // 3600:02}:{elapsed // 60 % 60:02}:{elapsed % 60:02}]"
         for line in lines:
             print(f"{stamp} {line}", flush=True)
-
-    def typing(self):
-        return _NoTyping()
 
 
 class ConsoleBot():
