@@ -58,7 +58,7 @@ spec:
         - "monumenta-rabbit"
       terminationGracePeriodSeconds: 120
       containers:
-      - image: rabbitmq:3.12-management
+      - image: rabbitmq:3.12.14-management
         name: rabbitmq
         ports:
         - containerPort: 5672

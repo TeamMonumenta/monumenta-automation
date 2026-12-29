@@ -127,7 +127,7 @@ spec:
       terminationGracePeriodSeconds: 120
       containers:
       - name: wiki-js
-        image: requarks/wiki:2
+        image: requarks/wiki:2.5.306
         ports:
         - containerPort: 3000
           name: http
@@ -162,7 +162,7 @@ spec:
             cpu: 500m
             memory: 768Mi
       - name: wiki-db
-        image: postgres:11
+        image: postgres:11.16
         env:
         - name: "POSTGRES_DB"
           value: "wiki"
