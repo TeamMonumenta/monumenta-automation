@@ -14,7 +14,6 @@ spec:
         app: origin-ca-issuer
     spec:
       serviceAccountName: originissuer-control
-      priorityClassName: monumenta-infra
       containers:
         - name: origin-ca-controller
           image: docker.io/cloudflare/origin-ca-issuer:v0.13.0
@@ -26,11 +25,10 @@ spec:
                 fieldRef:
                   fieldPath: metadata.namespace
           resources:
-            # Peaked at 34 MiB (10 days to 2026-12-26)
             limits:
-              cpu: 500m
-              memory: 128Mi
+              cpu: "1"
+              memory: 512Mi
             requests:
-              cpu: 10m
-              memory: 64Mi
+              cpu: "1"
+              memory: 512Mi
       terminationGracePeriodSeconds: 10

@@ -1,5 +1,4 @@
 # kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.19.2/cert-manager.yaml
-# Changed from upstream: priorityClassName and resources on the three Deployments. Copy them over when updating.
 
 # Copyright 2022 The cert-manager Authors.
 #
@@ -13265,20 +13264,12 @@ spec:
     spec:
       serviceAccountName: cert-manager-cainjector
       enableServiceLinks: false
-      priorityClassName: monumenta-infra
       securityContext:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: cert-manager-cainjector
-          resources:
-            requests:
-              cpu: 10m
-              memory: 96Mi
-            limits:
-              cpu: 500m
-              memory: 256Mi
           image: "quay.io/jetstack/cert-manager-cainjector:v1.19.1"
           imagePullPolicy: IfNotPresent
           args:
@@ -13336,20 +13327,12 @@ spec:
     spec:
       serviceAccountName: cert-manager
       enableServiceLinks: false
-      priorityClassName: monumenta-infra
       securityContext:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: cert-manager-controller
-          resources:
-            requests:
-              cpu: 10m
-              memory: 64Mi
-            limits:
-              cpu: 500m
-              memory: 256Mi
           image: "quay.io/jetstack/cert-manager-controller:v1.19.1"
           imagePullPolicy: IfNotPresent
           args:
@@ -13426,20 +13409,12 @@ spec:
     spec:
       serviceAccountName: cert-manager-webhook
       enableServiceLinks: false
-      priorityClassName: monumenta-infra
       securityContext:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: cert-manager-webhook
-          resources:
-            requests:
-              cpu: 10m
-              memory: 64Mi
-            limits:
-              cpu: 500m
-              memory: 256Mi
           image: "quay.io/jetstack/cert-manager-webhook:v1.19.1"
           imagePullPolicy: IfNotPresent
           args:
