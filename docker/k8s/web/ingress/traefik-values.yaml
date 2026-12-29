@@ -25,10 +25,12 @@ service:
 ports:
   web:
     forwardedHeaders:
-      # Pod addresses. Without this every request is redirected to https forever, because Traefik ignores the
-      # tunnel's X-Forwarded-Proto header.
+      # Pods and nodes. If the tunnel's address isn't in here, every request is redirected to https forever, because
+      # Traefik ignores the tunnel's X-Forwarded-Proto header. When the tunnel is on another node than Traefik, its
+      # requests come from that node's address.
       trustedIPs:
         - 10.0.0.0/8
+        - 192.168.30.0/24
     transport:
       respondingTimeouts:
         # The default cuts off uploads after 60 seconds
