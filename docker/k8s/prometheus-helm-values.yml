@@ -12,17 +12,78 @@
 # + some other small config
 #
 # Then install the helm chart:
-# helm install kube-prometheus-stack --values prometheus-helm-values.yml --set grafana.adminPassword=... oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack
-# Default password prom-operator if admin password not passed in
+# helm install kube-prometheus-stack --values prometheus-helm-values.yml --set grafana.adminPassword=... oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 82.16.0
+# Without grafana.adminPassword the chart picks a random password and puts it in the secret kube-prometheus-stack-grafana
 #
 # Then apply the prometheus-monitors.yml file
+#
+# To apply changes to this file:
+# helm -n default upgrade kube-prometheus-stack --values prometheus-helm-values.yml oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 82.16.0
+# Without --version this also upgrades the chart. Read its UPGRADE.md before doing that, as helm doesn't update the CRDs.
+#
+# To get alerts in Discord, put the channel's webhook in this secret:
+# kubectl -n default create secret generic alertmanager-discord --from-literal=url='https://discord.com/api/webhooks/...'
 #
 
 kubeProxy:
   enabled: false
+# These only listen on m17's localhost, so scraping them always fails
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+
+# Memory requests in this file are what each pod normally uses (10 days to 2026-12-26). Prometheus peaked at 1.7 GiB.
+prometheusOperator:
+  priorityClassName: monumenta-infra
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  prometheusConfigReloader:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+
+kube-state-metrics:
+  priorityClassName: monumenta-infra
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+prometheus-node-exporter:
+  priorityClassName: monumenta-infra
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 500m
+      memory: 128Mi
 
 prometheus:
   prometheusSpec:
+    priorityClassName: monumenta-infra
+    resources:
+      requests:
+        cpu: 100m
+        memory: 1280Mi
+      limits:
+        cpu: "4"
+        memory: 4Gi
     storageSpec:
       volumeClaimTemplate:
         spec:
@@ -35,6 +96,14 @@ prometheus:
               storage: 50Gi
 alertmanager:
   alertmanagerSpec:
+    priorityClassName: monumenta-infra
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
     storage:
       volumeClaimTemplate:
         spec:
@@ -45,8 +114,28 @@ alertmanager:
           resources:
             requests:
               storage: 50Gi
+    # Without this, monumenta-discord (prometheus-monitors.yml) only gets alerts about the default namespace,
+    # so nothing about play would reach Discord
+    alertmanagerConfigMatcherStrategy:
+      type: None
 
 grafana:
+  priorityClassName: monumenta-infra
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      cpu: "2"
+      memory: 1Gi
+  sidecar:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 96Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
   persistence:
     enabled: true
     type: pvc
@@ -56,3 +145,63 @@ grafana:
     size: 20Gi
     finalizers:
       - kubernetes.io/pvc-protection
+
+# Only add alerts that somebody should act on. Run new ones over the past few days in Prometheus first, to see how
+# often they would have gone off.
+additionalPrometheusRulesMap:
+  monumenta:
+    groups:
+      - name: monumenta
+        rules:
+          - alert: OutOfMemoryKill
+            expr: increase(node_vmstat_oom_kill[10m]) > 0
+            labels: &notify
+              notify: discord
+            annotations:
+              summary: 'A process on {{ $labels.instance }} was killed for lack of memory, its container''s limit or the whole host''s. On the host: journalctl -k | grep -i oom'
+          - alert: HeapNearlyFull
+            expr: >-
+              1 - max by (namespace, container) (max_over_time(mc_jvm_memory{namespace="play", type="free"}[15m]))
+              / max by (namespace, container) (mc_jvm_memory{namespace="play", type="max"}) > 0.85
+            for: 5m
+            labels: *notify
+            annotations:
+              summary: '{{ $labels.container }}: the Java heap has been {{ $value | humanizePercentage }} full or more for 15 minutes'
+          - alert: FullGarbageCollections
+            expr: sum by (namespace, container) (increase(mc_jvm_gc_collection_seconds_count{namespace="play", gc="G1 Old Generation"}[5m])) > 3
+            labels: *notify
+            annotations:
+              summary: '{{ $labels.container }}: {{ $value | humanize }} full garbage collections in 5 minutes, it is out of heap'
+          - alert: CpuAtLimit
+            expr: >-
+              max by (namespace, container) (rate(container_cpu_usage_seconds_total{namespace="play", container!~"|POD|automation-bot|cron.*"}[5m]))
+              / max by (namespace, container) (kube_pod_container_resource_limits{namespace="play", resource="cpu"}) > 0.9
+            for: 20m
+            keep_firing_for: 15m
+            labels: *notify
+            annotations:
+              summary: '{{ $labels.container }}: at its CPU limit for 20 minutes. If it is a shard or proxy, a thread dump shows what is busy: kubectl -n play exec deploy/{{ $labels.container }} -- jcmd 1 Thread.print'
+          - alert: MemoryNearLimit
+            expr: >-
+              max by (namespace, container) (container_memory_rss{namespace="play", container!~"|POD|automation-bot|cron.*"})
+              / max by (namespace, container) (kube_pod_container_resource_limits{namespace="play", resource="memory"}) > 0.9
+            for: 10m
+            labels: *notify
+            annotations:
+              summary: '{{ $labels.container }}: {{ $value | humanizePercentage }} of its memory limit (outside the heap), it is killed at 100%'
+          - alert: NodeMemoryLow
+            expr: node_memory_MemAvailable_bytes < 8 * 2^30
+            for: 5m
+            labels: *notify
+            annotations:
+              summary: '{{ $labels.instance }}: only {{ $value | humanize1024 }}B of memory available'
+          - alert: PlayDeploymentDown
+            # Averaged because a crashing redis or mysql counts as available for a moment after each restart,
+            # which would reset the 10 minutes
+            expr: >-
+              kube_deployment_spec_replicas{namespace="play"} > 0
+              and on (namespace, deployment) avg_over_time(kube_deployment_status_replicas_available{namespace="play"}[15m]) < 0.5
+            for: 10m
+            labels: *notify
+            annotations:
+              summary: '{{ $labels.deployment }} in play is down, or keeps restarting'

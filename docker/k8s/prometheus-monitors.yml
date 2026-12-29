@@ -101,3 +101,43 @@ spec:
   - port: metrics
     interval: 30s
     path: /metrics
+
+---
+
+# Discord only gets the alerts labelled notify=discord in prometheus-helm-values.yml and the chart's alerts named
+# here. The rest only show up in Prometheus.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: monumenta-discord
+  namespace: default
+spec:
+  route:
+    receiver: 'null'
+    groupBy: ['alertname']
+    groupWait: 1m
+    groupInterval: 10m
+    repeatInterval: 12h
+    routes:
+      - receiver: discord
+        matchers:
+          - name: notify
+            value: discord
+      - receiver: discord
+        matchers:
+          - name: alertname
+            matchType: =~
+            value: KubeNodeNotReady|KubeNodeUnreachable|NodeFilesystemAlmostOutOfSpace|KubeClientCertificateExpiration|KubeletClientCertificateExpiration
+  receivers:
+    - name: 'null'
+    - name: discord
+      discordConfigs:
+        - apiURL:
+            name: alertmanager-discord
+            key: url
+          sendResolved: true
+          title: '{{ if eq .Status "firing" }}Problem{{ else }}Over{{ end }}: {{ .CommonLabels.alertname }}'
+          message: |-
+            {{ range .Alerts.Firing }}- {{ if .Annotations.description }}{{ .Annotations.description }}{{ else }}{{ .Annotations.summary }}{{ end }}
+            {{ end }}{{ range .Alerts.Resolved }}- Over: {{ if .Annotations.description }}{{ .Annotations.description }}{{ else }}{{ .Annotations.summary }}{{ end }}
+            {{ end }}
