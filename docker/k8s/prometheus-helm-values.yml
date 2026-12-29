@@ -12,10 +12,14 @@
 # + some other small config
 #
 # Then install the helm chart:
-# helm install kube-prometheus-stack --values prometheus-helm-values.yml --set grafana.adminPassword=... oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack
+# helm install kube-prometheus-stack --values prometheus-helm-values.yml --set grafana.adminPassword=... oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 82.16.0
 # Default password prom-operator if admin password not passed in
 #
 # Then apply the prometheus-monitors.yml file
+#
+# To apply changes to this file:
+# helm -n default upgrade kube-prometheus-stack --values prometheus-helm-values.yml oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 82.16.0
+# Without --version this also upgrades the chart. Read its UPGRADE.md before doing that, as helm doesn't update the CRDs.
 #
 # To get alerts in Discord, put the channel's webhook in this secret:
 # kubectl -n default create secret generic alertmanager-discord --from-literal=url='https://discord.com/api/webhooks/...'
