@@ -51,6 +51,7 @@ spec:
       labels:
         app: mysql
     spec:
+      priorityClassName: monumenta-play-data
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -82,6 +83,12 @@ spec:
         - name: mysql-config
           mountPath: /etc/mysql/conf.d
         resources:
+          # No memory limit on purpose, same as play/redis.yml.
+          #
+          # It was at 686 MiB 2.5 days after a restart, growing by about 25 MiB a day (2026-12-26).
+          requests:
+            cpu: 250m
+            memory: 2Gi
           limits:
             cpu: "3"
       volumes:

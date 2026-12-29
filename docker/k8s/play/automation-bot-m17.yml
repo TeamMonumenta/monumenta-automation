@@ -64,6 +64,16 @@ spec:
         image: ghcr.io/teammonumenta/monumenta-automation/monumenta-automation-bot-play
         tty: false
         stdin: false
+        resources:
+          # Usually ~190 MiB, peaked at 43.7 GiB RSS during the weekly update (10 days to 2026-12-26).
+          # That grows with the size of the worlds.
+          #
+          # No CPU limit. The update uses up to 60 cores, but the play shards are stopped then.
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            memory: 56Gi
         volumeMounts:
         - name: nfs-play-m17
           mountPath: /home/epic/play/m17

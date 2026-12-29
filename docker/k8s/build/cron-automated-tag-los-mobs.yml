@@ -11,6 +11,7 @@ spec:
   concurrencyPolicy: Replace
   jobTemplate:
     spec:
+      activeDeadlineSeconds: 7200
       template:
         metadata:
           labels:
@@ -34,6 +35,14 @@ spec:
           containers:
           - name: cron-automated-tag-los-mobs
             image: ghcr.io/teammonumenta/monumenta-automation/monumenta-automation-bot
+            resources:
+              # Peaked at 324 MiB (10 days to 2026-12-26)
+              requests:
+                cpu: 100m
+                memory: 352Mi
+              limits:
+                cpu: "4"
+                memory: 2Gi
             tty: false
             stdin: false
             args:

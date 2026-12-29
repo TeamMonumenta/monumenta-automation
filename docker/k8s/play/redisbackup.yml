@@ -28,6 +28,8 @@ spec:
   selector:
     matchLabels:
       app: redisbackup
+  # Normally off. Applying this file stops it if it's running.
+  replicas: 0
   strategy:
     type: Recreate
   template:
@@ -59,6 +61,11 @@ spec:
         - name: redisbackup-config
           mountPath: /usr/local/etc/redis/
         command: [ "redis-server", "/usr/local/etc/redis/redis.conf" ]
+        resources:
+          # Same request as play redis and no memory limit, because it loads the same data
+          requests:
+            cpu: "1"
+            memory: 20Gi
       volumes:
         - name: redisbackup-persistent-storage
           hostPath:

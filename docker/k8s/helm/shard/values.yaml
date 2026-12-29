@@ -37,7 +37,9 @@ hugePageMB: 6144
 # JIT code cache: -XX:ReservedCodeCacheSize, which JDK 21 defaults to 240M. All
 # of it is hugepage backed from startup, because hugetlbfs mappings are mapped in
 # full when they are reserved rather than committed on demand. Only change this
-# if the JVM is started with an explicit -XX:ReservedCodeCacheSize.
+# if the JVM is started with an explicit -XX:ReservedCodeCacheSize. The JDK 25 image
+# always does (docker/monumenta-25.sh), so set this to 400 for shards on that image, or
+# to their JAVA_CODE_CACHE if they have one.
 codeCacheMB: 240
 
 # Rounding of each hugepage mapping up to a whole 2Mi page, plus safety margin.
@@ -72,7 +74,13 @@ memMB: 2048
 
 # Non-hugepage memory request: what a healthy shard is expected to occupy, and
 # what the scheduler uses to decide how many shards fit on a node.
-memRequestMB: 1280
+#
+# About the p95 of the busiest shard. Ring was at 903 MiB, valley at 795 and the other play
+# shards under 770 (2026-12-24 to 2026-12-26, up to 146 players online).
+#
+# Don't lower it to the median. When a node runs low on memory, the kubelet evicts pods that
+# are over their request before it looks at priority.
+memRequestMB: 896
 
 # Whether performance metrics will be scraped every few seconds or tens of seconds
 fastMetrics: false

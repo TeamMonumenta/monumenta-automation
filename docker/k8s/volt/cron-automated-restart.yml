@@ -9,10 +9,12 @@ metadata:
   labels:
     app: cron-automated-restart
 spec:
-  schedule: "55 4 * * *"
+  schedule: "15 5 * * *"
   concurrencyPolicy: Replace
   jobTemplate:
     spec:
+      # In case it hangs. It normally takes about 15 minutes.
+      activeDeadlineSeconds: 7200
       template:
         metadata:
           labels:
