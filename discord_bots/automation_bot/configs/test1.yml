@@ -93,6 +93,7 @@ commands:
     - broadcastcommand
     - broadcastminecraftcommand
     - broadcastproxycommand
+    - schedule
     - sendcommand
     - deop
     - op
@@ -121,7 +122,6 @@ commands:
     - start
     - stop
     - stop and backup
-    - stop at
     - test
     - testpriv
     - testunpriv
@@ -182,11 +182,11 @@ permissions:
             - "+list shards"
             - "+badname"
             - "+restart"
+            - "+schedule"
             - "+select"
             - "+set score"
             - "+start"
             - "+stop"
-            - "+stop at"
             - "+player find"
             - "+player shard"
             - "+player shard transfer"

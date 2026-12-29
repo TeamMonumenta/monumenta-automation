@@ -1,0 +1,58 @@
+# Install or update:
+# kubectl apply -f ingress-class.yaml
+# helm upgrade --install traefik oci://ghcr.io/traefik/helm/traefik --version 43.4.0 --skip-crds --namespace web -f traefik-values.yaml
+#
+# The Cloudflare tunnel's routes go to http://traefik.web:80. Don't switch them to https: the tunnel sends
+# *.playmonumenta.com as the TLS server name for every subdomain, and Traefik answers that with 421.
+
+providers:
+  # Reads Ingresses with "ingressClassName: nginx" and their nginx.ingress.kubernetes.io annotations
+  kubernetesIngressNGINX:
+    enabled: true
+    # proxy-body-size is ignored without this
+    proxyRequestBuffering: true
+  kubernetesIngress:
+    enabled: false
+  kubernetesCRD:
+    enabled: false
+ingressClass:
+  enabled: false
+
+service:
+  spec:
+    # The chart's default is LoadBalancer, which also opens ports on the public address of every node
+    type: ClusterIP
+ports:
+  web:
+    forwardedHeaders:
+      # Pods and nodes. If the tunnel's address isn't in here, every request is redirected to https forever, because
+      # Traefik ignores the tunnel's X-Forwarded-Proto header. When the tunnel is on another node than Traefik, its
+      # requests come from that node's address.
+      trustedIPs:
+        - 10.0.0.0/8
+        - 192.168.30.0/24
+    transport:
+      respondingTimeouts:
+        # The default cuts off uploads after 60 seconds
+        readTimeout: 0
+  websecure:
+    expose:
+      default: false
+
+accessLog:
+  enabled: true
+
+global:
+  checkNewVersion: false
+
+# Same node as the Cloudflare tunnel and most websites
+nodeSelector:
+  kubernetes.io/hostname: monumenta-17
+priorityClassName: monumenta-infra
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: "2"
+    memory: 1Gi

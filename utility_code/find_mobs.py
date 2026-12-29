@@ -5,9 +5,10 @@ import getopt
 import math
 import multiprocessing
 import sys
+import traceback
 
 from lib_py3.common import eprint
-from replace_mobs import match_name, match_id, err_func
+from replace_mobs import match_name, match_id
 
 from minecraft.chunk_format.schematic import Schematic
 from minecraft.chunk_format.structure import Structure
@@ -18,6 +19,13 @@ from minecraft.world import World
 def usage():
     """Prints usage"""
     sys.exit("Usage: {} <--worlds /path/to/folder_containing_worlds | --world /path/to/world | --schematics /path/to/schematics | --structures /path/to/structures> [--pos1 x,y,z --pos2 x,y,z] [--logfile <stdout|stderr|path>] [--num-threads num]".format(sys.argv[0]))
+
+def err_func(ex, args):
+    """Prints an exception and returns an empty result"""
+    eprint(f"Caught exception: {ex}")
+    eprint(f"While iterating: {args}")
+    eprint(traceback.format_exc())
+    return (0, [])
 
 def process_entity(entity) -> None:
     """Checks if an entity matches"""
@@ -164,12 +172,9 @@ if __name__ == '__main__':
             for worldname in World.enumerate_worlds(worlds_path):
                 worlds.append(os.path.join(worlds_path, worldname))
 
-        for world_path in worlds:
-            world = World(world_path)
-
-            for found, msgs in world.iter_regions_parallel(process_region, err_func, num_processes=num_threads, initializer=process_init, initargs=(matcher, min_x, min_y, min_z, max_x, max_y, max_z)):
-                num_matches += found
-                found_msgs += msgs
+        for found, msgs in World.iter_regions_parallel_in_worlds([World(path) for path in worlds], process_region, err_func, num_processes=num_threads, initializer=process_init, initargs=(matcher, min_x, min_y, min_z, max_x, max_y, max_z), read_only=True):
+            num_matches += found
+            found_msgs += msgs
 
     if schematics_path:
         for found, msgs in Schematic.iter_schematics_parallel(schematics_path, process_schematic_or_structure, err_func, num_processes=num_threads, autosave=False, initializer=process_init, initargs=(matcher, min_x, min_y, min_z, max_x, max_y, max_z)):

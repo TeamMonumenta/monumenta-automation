@@ -15,6 +15,8 @@ problems as a message and return instead of raising (weekly update finding a sha
 for one), and those don't stop the commands after them, so read the output before relying on a
 run of several commands.
 
+The console waits for anything it scheduled with the schedule command before it exits.
+
 Exit status: 0 if every command ran, 1 if a command raised an error, 2 if a command was unknown or
 not allowed.
 
@@ -75,14 +77,6 @@ class ConsoleMessage():
         self.reactions = []
 
 
-class _NoTyping():
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *_):
-        return False
-
-
 def _attachment_name(attachment):
     """The path of a discord.File made from a path, or else the name it would have in Discord"""
     path = getattr(getattr(attachment, "fp", None), "name", None)
@@ -108,9 +102,6 @@ class ConsoleContext():
         stamp = f"[{elapsed // 3600:02}:{elapsed // 60 % 60:02}:{elapsed % 60:02}]"
         for line in lines:
             print(f"{stamp} {line}", flush=True)
-
-    def typing(self):
-        return _NoTyping()
 
 
 class ConsoleBot():
@@ -146,7 +137,9 @@ async def run_commands(commands, verbose, keep_going):
     ctx = ConsoleContext()
 
     status = OK
-    for command in commands:
+    commands = iter(commands)
+    # Read in a thread, so that waiting for input doesn't hold up a countdown
+    while (command := await asyncio.to_thread(next, commands, None)) is not None:
         command = command.strip()
         if not command or command.startswith("#"):
             continue
@@ -187,7 +180,8 @@ async def run_commands(commands, verbose, keep_going):
         if result != OK:
             status = result
             if not keep_going:
-                return status
+                break
+    await instance.wait_for_scheduled()
     return status
 
 

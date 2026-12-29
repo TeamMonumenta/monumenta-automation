@@ -15,7 +15,7 @@ from discord.ext import commands
 from discord.ext import tasks
 
 from config import Config
-from automation_bot_lib import split_string
+from automation_bot_lib import split_string, typing_indicator
 from automation_bot_instance import AutomationBotInstance
 
 # TODO: This is ugly and needs updating if we ever move this file
@@ -109,6 +109,8 @@ class AutomationBot(commands.Bot):
         if self.instance is None:
             self.instance = AutomationBotInstance(self, self.rreact)
             await bot.add_cog(self.instance, guilds=[discord.Object(id=config.GUILD_ID)])
+            # Before listening for commands, so that what they schedule isn't taken for something to resume
+            self.instance.resume_scheduled()
 
             for channel_id in config.CHANNELS:
                 try:
@@ -116,6 +118,7 @@ class AutomationBot(commands.Bot):
                     self.channels[channel_id] = self.instance
                     if channel_id not in config.NO_READY_MESSAGE_CHANNELS:
                         await channel.send(config.NAME + " started and now listening.")
+                        await self.instance.delete_leftovers_in_background(channel, self.instance._server_dir)
                 except Exception as ex:
                     logging.error("Cannot connect to channel: %s", channel_id, exc_info=ex)
 
@@ -241,7 +244,8 @@ class AutomationBot(commands.Bot):
         if channel_handler is not None:
             try:
                 ctx = await self.get_context(message)
-                await channel_handler.handle_message(ctx, message)
+                with typing_indicator(ctx):
+                    await channel_handler.handle_message(ctx, message)
             except LockoutException:
                 await channel_handler.display(ctx, 'There is a lockout preventing that action')
             except KubernetesWaitTimeout as e:

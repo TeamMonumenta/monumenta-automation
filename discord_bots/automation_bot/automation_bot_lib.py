@@ -1,13 +1,62 @@
 # -*- coding: utf-8 -*-
 
 import argparse
+import contextlib
 import datetime
 import asyncio
+import logging
 #import traceback
 import subprocess
 import os
 import shlex
 import sys
+
+logger = logging.getLogger(__name__)
+
+################################################################################
+# Typing indicator
+
+# Quick commands finish before this and never show the indicator
+TYPING_DELAY = 2
+# Discord shows the indicator for 10 seconds each time
+TYPING_INTERVAL = 8
+
+# Keeps the tasks from being garbage collected while they run
+_typing_tasks = set()
+
+
+@contextlib.contextmanager
+def typing_indicator(ctx):
+    """Shows the bot as typing in ctx's channel until the block ends. Problems with Discord never affect the block
+
+    Don't use discord.py's own "async with ctx.typing()" around real work. It waits for Discord before running the block, and
+    raises if that fails, so the work never starts. It also cancels its request at the end. If that request was waiting for a
+    global rate limit, discord.py never notices that the limit is over, and the bot can't send anything until it restarts.
+    """
+    done = asyncio.Event()
+
+    async def keep_typing():
+        delay = TYPING_DELAY
+        while True:
+            try:
+                await asyncio.wait_for(done.wait(), delay)
+                return
+            except asyncio.TimeoutError:
+                delay = TYPING_INTERVAL
+            try:
+                await ctx.typing()
+            except Exception as ex:
+                logger.debug("Failed to send a typing indicator: %r", ex)
+
+    task = asyncio.create_task(keep_typing())
+    _typing_tasks.add(task)
+    task.add_done_callback(_typing_tasks.discard)
+    try:
+        yield
+    finally:
+        # Don't cancel the task, see above
+        done.set()
+
 
 ################################################################################
 # Command arguments

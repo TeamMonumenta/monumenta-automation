@@ -96,12 +96,12 @@ commands:
     - remind me
     - restart
     - run replacements
+    - schedule
     - select
     - sendcommand
     - set score
     - start
     - stop
-    - stop at
     - test
     - testpriv
     - testunpriv

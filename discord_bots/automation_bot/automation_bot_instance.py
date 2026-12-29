@@ -9,6 +9,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -39,7 +40,7 @@ _top_level = os.path.abspath(os.path.join(_file, '../'*_file_depth))
 sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "../../utility_code"))
 from lib_py3.zfs_snapshot_manager import ZFSSnapshotManager
 from lib_py3.common import decode_escapes, get_discord_timestamp, int_to_ordinal
-from lib_py3.lockout import LockoutAPI
+from lib_py3.lockout import LockoutAPI, LockoutException
 from lib_py3.raffle import vote_raffle
 from lib_py3.lib_k8s import KubernetesManager
 from lib_py3.lib_sockets import SocketManager
@@ -49,6 +50,10 @@ from minecraft.world import World
 
 from config import Config
 from automation_bot_lib import CommandArgumentError, CommandArgumentParser, comma_separated_ints, datestr, escape_triple_backtick, split_string
+from schedule import (
+    COUNTDOWN, DISCORD_COUNTDOWN_END, NOTICE_SECONDS, ScheduledAction, ScheduleError, ScheduleStore,
+    format_time_left, is_proxy, matching_shards, parse_schedule, unmatched_patterns,
+)
 
 config = Config()
 
@@ -175,7 +180,7 @@ class AutomationBotInstance(commands.Cog):
             "prepare stage bundle": self.action_prepare_stage_bundle,
             "apply stage bundle": self.action_apply_stage_bundle,
             "fetch update bundle": self.action_fetch_update_bundle,
-            "stop at": self.action_stop_at_minute,
+            "schedule": self.action_schedule,
             "stop and backup": self.action_stop_and_backup,
             "weekly update": self.action_weekly_update,
             "get raffle seed": self.action_get_raffle_seed,
@@ -257,6 +262,13 @@ class AutomationBotInstance(commands.Cog):
 
             self._persistence_path = Path(f'/home/epic/4_SHARED/bot_persistence/{self._name}')
             self._persistence_path.mkdir(mode=0o775, parents=True, exist_ok=True)
+
+            # Running schedule commands, as id: (ScheduledAction, task)
+            self._scheduled = {}
+            self._schedule_store = ScheduleStore(self._persistence_path / 'schedule')
+            # Messages about them still to be sent, and what keeps those in order
+            self._schedule_posts = set()
+            self._schedule_post_lock = asyncio.Lock()
 
             self._status_channel = None
             if config.STATUS_CHANNEL:
@@ -933,6 +945,11 @@ class AutomationBotInstance(commands.Cog):
         delete_after=None, nonce=None, allowed_mentions=None, reference=None,
         mention_author=None, view=None, suppress_embeds=False, silent=False, poll=None
     ):
+        """Sends a message, retrying for 10 minutes if Discord has trouble or can't be reached"""
+        if nonce is None:
+            # Discord ignores a message with the same nonce as a recent one, so a retry doesn't post twice.
+            # discord.py would pick a new nonce for each try.
+            nonce = secrets.randbits(64)
         tz = timezone.utc
         abort_timestamp = datetime.now(tz) + timedelta(minutes=10)
         attempts = 1
@@ -944,8 +961,9 @@ class AutomationBotInstance(commands.Cog):
                     mention_author=mention_author, view=view, suppress_embeds=suppress_embeds, silent=silent, poll=poll
                 )
                 return
-            except discord.errors.DiscordServerError:
-                if datetime.now(tz) >= abort_timestamp:
+            except (discord.errors.DiscordServerError, aiohttp.ClientError, OSError):
+                # discord.py closes the files after the first try, so they can't be sent again
+                if file or files or datetime.now(tz) >= abort_timestamp:
                     raise
                 await asyncio.sleep(min(60, 5 * attempts))
                 attempts += 1
@@ -1041,6 +1059,39 @@ class AutomationBotInstance(commands.Cog):
 
         return stdout
 
+    async def fast_copy(self, ctx: discord.ext.commands.Context, src, dst):
+        """Copies a file or folder to dst. If dst ends with a slash, the copy goes inside that folder and keeps its name"""
+        if dst.endswith("/"):
+            dst += os.path.basename(src.rstrip("/"))
+
+        # dst may not exist yet, but the folder it goes in does. A missing src is reported by the copy itself
+        filesystems = await self.run(ctx, ["stat", "-f", "-c", "%T", src, os.path.dirname(dst) or "."], ret=(0, 1), suppressStdErr=True)
+        if "nfs" in filesystems.split():
+            # Between servers, cp takes 3 times as long as rsync on small files, and a bit longer on large ones
+            full_src = os.path.join(_working_dir.get(), src)
+            if os.path.isdir(full_src) and not os.path.islink(full_src):
+                # Without a slash, rsync would make another folder inside dst
+                src = src.rstrip("/") + "/"
+            await self.run(ctx, ["rsync", "-a", src, dst])
+        else:
+            # On ZFS, cp makes the copy share the original's blocks (block cloning), so hardly any data is read or written.
+            # rsync can't do that and takes several times as long on worlds.
+            # -T is for when dst is a folder that already exists. Without it, cp would make another folder inside dst
+            await self.run(ctx, ["cp", "-afT", src, dst])
+
+    async def fast_delete(self, ctx: discord.ext.commands.Context, doomed):
+        """Deletes a file or folder, if it exists"""
+        # cd() only changes the directory that run() uses, so a relative path has to be resolved before python looks at it
+        # With a slash at the end, a link to a folder would count as the folder, and what it points to would be deleted
+        doomed = os.path.join(_working_dir.get(), doomed).rstrip("/")
+        if os.path.isdir(doomed) and not os.path.islink(doomed):
+            # Syncing from an empty folder deletes everything inside, but keeps the folder itself
+            with tempfile.TemporaryDirectory() as empty:
+                await self.run(ctx, ["rsync", "-r", "--delete", f"{empty}/", f"{doomed}/"])
+            await self.run(ctx, ["rmdir", doomed])
+        else:
+            await self.run(ctx, ["rm", "-f", doomed])
+
     async def stop(self, ctx: discord.ext.commands.Context, shards, wait=True, owner=None, wait_heartbeat=False):
         """Stop shards"""
         if not isinstance(shards, list):
@@ -1052,10 +1103,9 @@ class AutomationBotInstance(commands.Cog):
             if opt_lockout:
                 raise opt_lockout.as_discord_exception()
 
-        async with ctx.typing():
-            await self.debug(ctx, f"Stopping shards [{','.join(shards)}]...")
-            await self._k8s.stop(shards, wait=wait)
-            await self.debug(ctx, f"Stopped shards [{','.join(shards)}]")
+        await self.debug(ctx, f"Stopping shards [{','.join(shards)}]...")
+        await self._k8s.stop(shards, wait=wait)
+        await self.debug(ctx, f"Stopped shards [{','.join(shards)}]")
 
     async def start(self, ctx: discord.ext.commands.Context, shards, wait=True, owner=None, wait_heartbeat=False):
         """Start shards"""
@@ -1068,44 +1118,43 @@ class AutomationBotInstance(commands.Cog):
             if opt_lockout:
                 raise opt_lockout.as_discord_exception()
 
-        async with ctx.typing():
-            await self.debug(ctx, f"Starting shards [{','.join(shards)}]...")
-            k8_task = asyncio.create_task(self._k8s.start(shards, wait=wait))
+        await self.debug(ctx, f"Starting shards [{','.join(shards)}]...")
+        k8_task = asyncio.create_task(self._k8s.start(shards, wait=wait))
 
-            heartbeat_waiting_set = set(shards) - config.HEARTBEAT_FREE_SHARDS
-            if (
-                wait and wait_heartbeat and heartbeat_waiting_set and
-                self._socket is not None and config.RABBITMQ and config.RABBITMQ.get("track_heartbeats", False)
-            ):
-                try:
-                    async with asyncio.timeout(300):
-                        while heartbeat_waiting_set - set(self._socket.remote_heartbeats()):
-                            await asyncio.sleep(1)
-                            if k8_task.done() and k8_task.exception():
-                                # Kubernetes gave up (say, no room to schedule a shard); no heartbeat is coming
-                                await k8_task  # Re-raise exception
-                except TimeoutError:
-                    if k8_task:
-                        await k8_task
+        heartbeat_waiting_set = set(shards) - config.HEARTBEAT_FREE_SHARDS
+        if (
+            wait and wait_heartbeat and heartbeat_waiting_set and
+            self._socket is not None and config.RABBITMQ and config.RABBITMQ.get("track_heartbeats", False)
+        ):
+            try:
+                async with asyncio.timeout(300):
+                    while heartbeat_waiting_set - set(self._socket.remote_heartbeats()):
+                        await asyncio.sleep(1)
+                        if k8_task.done() and k8_task.exception():
+                            # Kubernetes gave up (say, no room to schedule a shard); no heartbeat is coming
+                            await k8_task  # Re-raise exception
+            except TimeoutError:
+                if k8_task:
+                    await k8_task
 
-                    still_waiting = heartbeat_waiting_set - set(self._socket.remote_heartbeats())
-                    started_shards = []
-                    for shard in shards:
-                        if shard not in still_waiting:
-                            started_shards.append(shard)
+                still_waiting = heartbeat_waiting_set - set(self._socket.remote_heartbeats())
+                started_shards = []
+                for shard in shards:
+                    if shard not in still_waiting:
+                        started_shards.append(shard)
 
-                    lines = []
-                    if still_waiting:
-                        lines.append(f"Timed out waiting for shards [{','.join(sorted(still_waiting))}]")
-                    if started_shards:
-                        lines.append(f"Started shards [{','.join(started_shards)}]")
-                    await self.display(ctx, "\n".join(lines))
-                    raise
+                lines = []
+                if still_waiting:
+                    lines.append(f"Timed out waiting for shards [{','.join(sorted(still_waiting))}]")
+                if started_shards:
+                    lines.append(f"Started shards [{','.join(started_shards)}]")
+                await self.display(ctx, "\n".join(lines))
+                raise
 
-            if k8_task:
-                await k8_task
+        if k8_task:
+            await k8_task
 
-            await self.debug(ctx, f"Started shards [{','.join(shards)}]")
+        await self.debug(ctx, f"Started shards [{','.join(shards)}]")
 
     async def restart(self, ctx: discord.ext.commands.Context, shards, wait=True, owner=None, wait_heartbeat=False):
         """Restart shards"""
@@ -1118,63 +1167,62 @@ class AutomationBotInstance(commands.Cog):
             if opt_lockout:
                 raise opt_lockout.as_discord_exception()
 
-        async with ctx.typing():
-            await self.debug(ctx, f"Restarting shards [{','.join(shards)}]...")
-            k8_task = asyncio.create_task(self._k8s.restart(shards, wait=wait))
+        await self.debug(ctx, f"Restarting shards [{','.join(shards)}]...")
+        k8_task = asyncio.create_task(self._k8s.restart(shards, wait=wait))
 
-            heartbeat_waiting_set = set(shards) - config.HEARTBEAT_FREE_SHARDS
-            if (
-                wait and wait_heartbeat and heartbeat_waiting_set and
-                self._socket is not None and config.RABBITMQ and config.RABBITMQ.get("track_heartbeats", False)
-            ):
-                await self.debug(ctx, f"Restarting shards: waiting for [{','.join(heartbeat_waiting_set)}]")
-                stopping_set = set(heartbeat_waiting_set)
-                starting_set = set()
-                try:
-                    async with asyncio.timeout(300):
-                        while heartbeat_waiting_set:
-                            await asyncio.sleep(1)
-                            if k8_task.done() and k8_task.exception():
-                                # Kubernetes gave up (say, no room to schedule a shard); no heartbeat is coming
-                                await k8_task  # Re-raise exception
-                            current_heartbeats = set(self._socket.remote_heartbeats())
+        heartbeat_waiting_set = set(shards) - config.HEARTBEAT_FREE_SHARDS
+        if (
+            wait and wait_heartbeat and heartbeat_waiting_set and
+            self._socket is not None and config.RABBITMQ and config.RABBITMQ.get("track_heartbeats", False)
+        ):
+            await self.debug(ctx, f"Restarting shards: waiting for [{','.join(heartbeat_waiting_set)}]")
+            stopping_set = set(heartbeat_waiting_set)
+            starting_set = set()
+            try:
+                async with asyncio.timeout(300):
+                    while heartbeat_waiting_set:
+                        await asyncio.sleep(1)
+                        if k8_task.done() and k8_task.exception():
+                            # Kubernetes gave up (say, no room to schedule a shard); no heartbeat is coming
+                            await k8_task  # Re-raise exception
+                        current_heartbeats = set(self._socket.remote_heartbeats())
 
-                            just_stopped = stopping_set - current_heartbeats
-                            if just_stopped:
-                                await self.debug(ctx, f"Restarting shards: detected stop for [{','.join(just_stopped)}]")
-                            starting_set |= just_stopped
-                            stopping_set -= just_stopped
+                        just_stopped = stopping_set - current_heartbeats
+                        if just_stopped:
+                            await self.debug(ctx, f"Restarting shards: detected stop for [{','.join(just_stopped)}]")
+                        starting_set |= just_stopped
+                        stopping_set -= just_stopped
 
-                            just_started = starting_set & current_heartbeats
-                            if just_started:
-                                await self.debug(ctx, f"Restarting shards: detected start for [{','.join(just_started)}]")
-                            starting_set -= just_started
-                            heartbeat_waiting_set -= just_started
-                except TimeoutError:
-                    if k8_task:
-                        await self.debug(ctx, f"Restarting shards: Timed out; awaiting k8 task")
-                        await k8_task
+                        just_started = starting_set & current_heartbeats
+                        if just_started:
+                            await self.debug(ctx, f"Restarting shards: detected start for [{','.join(just_started)}]")
+                        starting_set -= just_started
+                        heartbeat_waiting_set -= just_started
+            except TimeoutError:
+                if k8_task:
+                    await self.debug(ctx, f"Restarting shards: Timed out; awaiting k8 task")
+                    await k8_task
 
-                    started_shards = []
-                    for shard in shards:
-                        if shard not in heartbeat_waiting_set:
-                            started_shards.append(shard)
+                started_shards = []
+                for shard in shards:
+                    if shard not in heartbeat_waiting_set:
+                        started_shards.append(shard)
 
-                    lines = []
-                    if heartbeat_waiting_set:
-                        lines.append(f"Timed out waiting for shards [{','.join(heartbeat_waiting_set)}]")
-                    if started_shards:
-                        lines.append(f"Restarted shards [{','.join(started_shards)}]")
-                    lines = "\n".join(lines)
-                    await self.debug(ctx, lines)
-                    await self.display(ctx, lines)
-                    raise
+                lines = []
+                if heartbeat_waiting_set:
+                    lines.append(f"Timed out waiting for shards [{','.join(heartbeat_waiting_set)}]")
+                if started_shards:
+                    lines.append(f"Restarted shards [{','.join(started_shards)}]")
+                lines = "\n".join(lines)
+                await self.debug(ctx, lines)
+                await self.display(ctx, lines)
+                raise
 
-            if k8_task:
-                await self.debug(ctx, f"Restarting shards: Success; awaiting k8 task")
-                await k8_task
+        if k8_task:
+            await self.debug(ctx, f"Restarting shards: Success; awaiting k8 task")
+            await k8_task
 
-            await self.debug(ctx, f"Restarted shards [{','.join(shards)}]")
+        await self.debug(ctx, f"Restarted shards [{','.join(shards)}]")
 
     def get_raffle_seed(self):
         '''Returns a raffle seed'''
@@ -1187,27 +1235,28 @@ class AutomationBotInstance(commands.Cog):
 
         return raffle_seed
 
-    async def send_tablist_event(self, event_id, time, shard=None):
+    async def send_tablist_event(self, event_id, time, shard=None, destinations=("*",)):
         """Sends an event to display in the tab list
 
 shard is who the event belongs to, by default this bot (its RabbitMQ host name). The plugin shows it after the event's name
 for events it doesn't know, so it can carry text; it must not be the name of a real shard, as the plugin drops that
-shard's events when it goes offline."""
+shard's events when it goes offline. destinations are the shards that show it."""
         event_data = {
             "shard": shard if shard is not None else config.RABBITMQ["host"],
             "eventName": event_id,
             "timeLeft": time,
             "status": "STARTING" if time > 0 else "IN_PROGRESS",
         }
-        await self._socket.send_packet_async("*", "monumenta.eventbroadcast.update", event_data)
+        for destination in destinations:
+            await self._socket.send_packet_async(destination, "monumenta.eventbroadcast.update", event_data)
 
     @contextlib.asynccontextmanager
-    async def tablist_event(self, event_id, stop_time, shard=None, enabled=True):
+    async def tablist_event(self, event_id, stop_time, shard=None, enabled=True, get_destinations=lambda: ["*"]):
         """Shows an event in the tab list for as long as the `async with` block runs
 
 It counts down to stop_time, then shows the event as in progress. The plugin drops an event from the
 tab list three minutes after its last update, so the event is sent again every 30 seconds. shard is as
-for send_tablist_event."""
+for send_tablist_event. get_destinations is called each time, so shards that start later show it too."""
         if not enabled:
             yield
             return
@@ -1216,7 +1265,7 @@ for send_tablist_event."""
             while True:
                 seconds_left = max(0, int((stop_time - datetime.now(timezone.utc)).total_seconds()))
                 try:
-                    await self.send_tablist_event(event_id, seconds_left, shard)
+                    await self.send_tablist_event(event_id, seconds_left, shard, get_destinations())
                 except Exception as e:
                     # A missed update is fixed by the next one; don't let it end the event
                     logger.warning("Failed to send the %s tab list event: %s", event_id, e)
@@ -1230,7 +1279,10 @@ for send_tablist_event."""
             sender.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await sender
-            await self.send_tablist_event(event_id, -1, shard)
+            try:
+                await self.send_tablist_event(event_id, -1, shard, get_destinations())
+            except Exception as e:
+                logger.warning("Failed to clear the %s tab list event; it expires by itself: %s", event_id, e)
 
     async def delete_in_background(self, ctx: discord.ext.commands.Context, path):
         """Renames a directory to 0_DELETING_<name>_<random>, then deletes it in the background; does nothing if it doesn't exist
@@ -1249,7 +1301,7 @@ If the bot restarts first, the folder is left, and delete_leftovers_in_backgroun
 
         async def delete():
             try:
-                await self.run(ctx, ["rm", "-rf", doomed])
+                await self.fast_delete(ctx, doomed)
                 await self.display(ctx, f"Finished deleting {path}")
             except Exception:
                 await self.display(ctx, f"**ERROR: Failed to delete {doomed}!**")
@@ -1268,6 +1320,12 @@ If the bot restarts first, the folder is left, and delete_leftovers_in_backgroun
         for name in sorted(os.listdir(folder)):
             if name.startswith("0_DELETING_"):
                 await self.delete_in_background(ctx, os.path.join(folder, name))
+
+    async def find_broken_links(self, ctx: discord.ext.commands.Context):
+        """Lists the broken symbolic links in the server directory, except in folders that are being deleted"""
+        # find fails if files disappear while it is looking, so it must not go into the 0_DELETING_ folders
+        folders = [os.path.join(self._server_dir, name) for name in sorted(os.listdir(self._server_dir)) if not name.startswith("0_DELETING_")]
+        await self.run(ctx, ["find", *folders, "-xtype", "l"], displayOutput=True)
 
     async def broadcast_command(self, cmd, server_type="minecraft", shard="*"):
         """Broadcasts a command to all servers"""
@@ -1856,6 +1914,11 @@ Syntax:
 Syntax:
 `{cmdPrefix}stop shard *`
 `{cmdPrefix}stop shard valley isles orange'''
+        if message.content[len(config.PREFIX + cmd):].split()[:1] == ["at"]:
+            # Never a list of shards. Only the bot that has the command answers, as several share a channel
+            if "schedule" in self._commands:
+                await self.display(ctx, f"Use `{config.PREFIX}schedule stop --at <minute> --shards velocity* --reason <reason>`; see `{config.PREFIX}help schedule`")
+            return
         await self._start_stop_restart_common(ctx, cmd, message, self.stop)
 
     async def action_restart(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
@@ -2335,13 +2398,13 @@ If --debug argument is specified, will not stop dungeon shard before copying
     async def clear_tmpreset(self, ctx: discord.ext.commands.Context):
         """Deletes the previous update bundle's work folder"""
         await self.display(ctx, "Cleaning up old weekly update data...")
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpreset", None)
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpreset")
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset")
 
     async def copy_dungeon_for_generation(self, ctx: discord.ext.commands.Context):
         """Copies the dungeon shard for instance generation; the shard should be stopped"""
         await self.display(ctx, "Copying the dungeon master copies...")
-        await self.run(ctx, "cp -a /home/epic/project_epic/dungeon /home/epic/5_SCRATCH/tmpreset/dungeon")
+        await self.fast_copy(ctx, "/home/epic/project_epic/dungeon/", "/home/epic/5_SCRATCH/tmpreset/dungeon")
 
     async def generate_instances_from_copy(self, ctx: discord.ext.commands.Context):
         """Generates dungeon instances from the copy made by copy_dungeon_for_generation, then deletes the copy"""
@@ -2351,7 +2414,7 @@ If --debug argument is specified, will not stop dungeon shard before copying
         await self.run(ctx, os.path.join(_top_level, "utility_code/dungeon_instance_gen.py") + instance_gen_arg)
 
         await self.display(ctx, "Cleaning up instance generation temp files...")
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpreset/dungeon")
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpreset/dungeon")
         await self.display(ctx, "Dungeon instance generation complete!")
 
     async def generate_instances_internal(self, ctx: discord.ext.commands.Context, mention=None, debug=False, owner=None):
@@ -2483,9 +2546,9 @@ Must be run before starting the update on the play server
 
             # Worlds copied from each overworld shard into the bundle
             overworld_worlds = {
-                "valley": ["Project_Epic-valley", "azacor", "koal", "sanctum", "snowspirit", "verdant", "quests"],
-                "isles": ["Project_Epic-isles", "mist", "remorse", "quests"],
-                "ring": ["Project_Epic-ring", "ampedcoven", "aurora", "godspore", "intruder", "land_of_storms", "portal", "quests", "ruin", "skr"],
+                "valley": ["Project_Epic-valley", "azacor", "koal", "sanctum", "snowspirit", "verdant", "quests", "valleyinstancedquests"],
+                "isles": ["Project_Epic-isles", "mist", "remorse", "quests", "islesinstancedquests"],
+                "ring": ["Project_Epic-ring", "ampedcoven", "aurora", "godspore", "intruder", "land_of_storms", "portal", "quests", "ruin", "skr", "ringinstancedquests"],
             }
 
             await self.clear_tmpreset(ctx)
@@ -2524,7 +2587,7 @@ Must be run before starting the update on the play server
                         await self.display(ctx, f"Copying {shard}...")
                         await self.run(ctx, f"mkdir -p /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}")
                         for world in overworld_worlds[shard]:
-                            await self.run(ctx, f"cp -a /home/epic/project_epic/{shard}/{world} /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/")
+                            await self.fast_copy(ctx, f"/home/epic/project_epic/{shard}/{world}", f"/home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/")
 
                     if not debug:
                         # Nothing after this needs the shard, so don't wait for it to come up
@@ -2543,7 +2606,7 @@ Must be run before starting the update on the play server
             await self.generate_instances_from_copy(ctx)
 
             await self.display(ctx, "Copying purgatory...")
-            await self.run(ctx, "cp -a /home/epic/project_epic/purgatory /home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
+            await self.fast_copy(ctx, "/home/epic/project_epic/purgatory", "/home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
 
             await self.display(ctx, "Sanitizing R1's items area...")
             await self.run(ctx, os.path.join(_top_level, "utility_code/sanitize_world.py") + " --world /home/epic/5_SCRATCH/tmpreset/TEMPLATE/valley/Project_Epic-valley --pos1 1140,0,2564 --pos2 1275,123,2811")
@@ -2558,7 +2621,7 @@ Must be run before starting the update on the play server
             await self.run(ctx, os.path.join(_top_level, "utility_code/plugins_symlink_cleanup.py") + " /home/epic/project_epic/server_config/mods")
 
             await self.display(ctx, "Copying server_config...")
-            await self.run(ctx, "cp -a /home/epic/project_epic/server_config /home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
+            await self.fast_copy(ctx, "/home/epic/project_epic/server_config", "/home/epic/5_SCRATCH/tmpreset/TEMPLATE/")
 
             # This collection of git commands creates a "blobless" clone of the data repo for deployment to the play server
             # This is much smaller than the full repo, only containing the current working set & commit history
@@ -2580,13 +2643,13 @@ Must be run before starting the update on the play server
             await self.run(ctx, "git reset .", suppressStdErr=True)
             await self.run(ctx, "git remote set-url origin git@github.com:TeamMonumenta/minecraft-data.git")
             await self.cd(ctx, "..")
-            await self.run(ctx, "rm -rf data.orig")
+            await self.fast_delete(ctx, "data.orig")
             if debug:
                 await self.run(ctx, "du -hs data")
 
             await self.display(ctx, "Packaging up update bundle...")
             await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset")
-            await self.run(ctx, "rm -f /home/epic/4_SHARED/project_epic_build_template.tgz")
+            await self.run(ctx, ["rm", "-f", "/home/epic/4_SHARED/project_epic_build_template.tgz"])
             await self.run(ctx, ["tar", "-I", "pigz --best", "-cf", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz", "TEMPLATE"])
             await self.run(ctx, ["mv", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz", "/home/epic/4_SHARED/project_epic_build_template.tgz"])
 
@@ -2638,7 +2701,7 @@ Examples:
         await self.display(ctx, f"Starting stage bundle preparation for shards: [{' '.join(shards)}]")
 
         await self.display(ctx, "Cleaning up old stage data...")
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpstage", None)
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpstage")
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpstage")
 
         if len(main_shards) > 0:
@@ -2653,10 +2716,10 @@ Examples:
                 worlds = [Path(path).name for path in World.enumerate_worlds(f"/home/epic/project_epic/{shard}")]
                 await self.display(ctx, f"Copying worlds {' '.join(worlds)} from {shard}")
                 for worldname in worlds:
-                    await self.run(ctx, f"cp -a /home/epic/project_epic/{shard}/{worldname} /home/epic/5_SCRATCH/tmpstage/TEMPLATE/{shard}/")
+                    await self.fast_copy(ctx, f"/home/epic/project_epic/{shard}/{worldname}", f"/home/epic/5_SCRATCH/tmpstage/TEMPLATE/{shard}/")
 
                 # Copy the current warps
-                await self.run(ctx, f"cp -a /home/epic/project_epic/{shard}/plugins/MonumentaWarps/warps.yml /home/epic/5_SCRATCH/tmpstage/TEMPLATE/{shard}/")
+                await self.fast_copy(ctx, f"/home/epic/project_epic/{shard}/plugins/MonumentaWarps/warps.yml", f"/home/epic/5_SCRATCH/tmpstage/TEMPLATE/{shard}/")
 
                 if not debug:
                     await self.display(ctx, f"Restarting {shard}...")
@@ -2676,8 +2739,9 @@ Examples:
                 await self.stop(ctx, "dungeon", owner=message)
 
             await self.display(ctx, "Copying the dungeon master copies...")
-            await self.run(ctx, "cp -a /home/epic/project_epic/dungeon /home/epic/5_SCRATCH/tmpstage/dungeon")
-            await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpstage/dungeon/cache /home/epic/5_SCRATCH/tmpstage/dungeon/plugins")
+            await self.fast_copy(ctx, "/home/epic/project_epic/dungeon/", "/home/epic/5_SCRATCH/tmpstage/dungeon")
+            await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpstage/dungeon/cache")
+            await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpstage/dungeon/plugins")
 
             if not debug:
                 await self.display(ctx, "Restarting the dungeon shard...")
@@ -2700,7 +2764,8 @@ Examples:
 
         if copy_server_config:
             await self.display(ctx, "Copying server_config...")
-            await self.run(ctx, "cp -a /home/epic/project_epic/server_config /home/epic/5_SCRATCH/tmpstage/TEMPLATE/")
+            await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpstage/TEMPLATE")
+            await self.fast_copy(ctx, "/home/epic/project_epic/server_config", "/home/epic/5_SCRATCH/tmpstage/TEMPLATE/")
 
             if run_replacements:
                 await self.display(ctx, "Running replacements on copied structures...")
@@ -2715,12 +2780,12 @@ Examples:
         await self.display(ctx, "Packaging up stage bundle...")
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpstage")
 
-        await self.run(ctx, "rm -f /home/epic/4_SHARED/stage_bundle.tgz", None)
+        await self.run(ctx, ["rm", "-f", "/home/epic/4_SHARED/stage_bundle.tgz"], None)
         await self.run(ctx, ["tar", "-I", "pigz --best", "-cf", "/home/epic/5_SCRATCH/tmpstage/stage_bundle.tgz", "TEMPLATE"])
         await self.run(ctx, ["mv", "/home/epic/5_SCRATCH/tmpstage/stage_bundle.tgz", "/home/epic/4_SHARED/stage_bundle.tgz"])
 
         await self.display(ctx, "Cleaning up stage temp files...")
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpstage")
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpstage")
 
         await self.display(ctx, "Stage bundle ready! Note that this includes all worlds on overworld shards, and weekly update does not!")
         await self.display(ctx, message.author.mention)
@@ -2730,12 +2795,12 @@ Examples:
 You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
 
         await self.display(ctx, "Unpacking stage bundle...")
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpreset", None)
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpreset")
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset")
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset")
-        await self.run(ctx, "cp -a /home/epic/4_SHARED/stage_bundle.tgz /home/epic/5_SCRATCH/tmpreset/stage_bundle.tgz")
+        await self.fast_copy(ctx, "/home/epic/4_SHARED/stage_bundle.tgz", "/home/epic/5_SCRATCH/tmpreset/stage_bundle.tgz")
         await self.run(ctx, "tar xzf /home/epic/5_SCRATCH/tmpreset/stage_bundle.tgz")
-        await self.run(ctx, "rm -f /home/epic/5_SCRATCH/tmpreset/stage_bundle.tgz", None)
+        await self.run(ctx, ["rm", "-f", "/home/epic/5_SCRATCH/tmpreset/stage_bundle.tgz"], None)
 
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset/TEMPLATE")
         folders_to_update = []
@@ -2771,9 +2836,9 @@ You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
         if 'valley' in self._shards:
             await self.display(ctx, "Saving ops and banned players")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/stage/")
-            await self.run(ctx, f"cp -a {self._shards['valley']}/banned-ips.json /home/epic/4_SHARED/op-ban-sync/stage/")
-            await self.run(ctx, f"cp -a {self._shards['valley']}/banned-players.json /home/epic/4_SHARED/op-ban-sync/stage/")
-            await self.run(ctx, f"cp -a {self._shards['valley']}/ops.json /home/epic/4_SHARED/op-ban-sync/stage/")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/banned-ips.json", "/home/epic/4_SHARED/op-ban-sync/stage/")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/banned-players.json", "/home/epic/4_SHARED/op-ban-sync/stage/")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/ops.json", "/home/epic/4_SHARED/op-ban-sync/stage/")
 
         await self.cd(ctx, self._server_dir)
         await self.delete_in_background(ctx, f"{self._server_dir}/0_PREVIOUS")
@@ -2801,9 +2866,9 @@ You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
             if shard in ["build",] or shard.startswith("bungee") or shard.startswith("velocity"):
                 continue
 
-            await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/stage/banned-ips.json {self._shards[shard]}/")
-            await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/stage/banned-players.json {self._shards[shard]}/")
-            await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/stage/ops.json {self._shards[shard]}/")
+            await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/stage/banned-ips.json", f"{self._shards[shard]}/")
+            await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/stage/banned-players.json", f"{self._shards[shard]}/")
+            await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/stage/ops.json", f"{self._shards[shard]}/")
 
         await self.display(ctx, "Generating per-shard config...")
         await self.cd(ctx, self._server_dir)
@@ -2821,10 +2886,10 @@ You can create a bundle with `{cmdPrefix}prepare stage bundle`'''
             if not os.path.isfile(f"/home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/warps.yml"):
                 continue
             await self.run(ctx, f"mkdir -p {self._server_dir}/{shard}/plugins/MonumentaWarps")
-            await self.run(ctx, f"cp -a /home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/warps.yml {self._server_dir}/{shard}/plugins/MonumentaWarps/warps.yml")
+            await self.fast_copy(ctx, f"/home/epic/5_SCRATCH/tmpreset/TEMPLATE/{shard}/warps.yml", f"{self._server_dir}/{shard}/plugins/MonumentaWarps/warps.yml")
 
         await self.display(ctx, "Checking for broken symbolic links...")
-        await self.run(ctx, "find . -xtype l", displayOutput=True)
+        await self.find_broken_links(ctx)
 
         await self.display(ctx, f"`{self._name}` done. Note that this includes all worlds on overworld shards, and weekly update does not! **Make sure you wait for any other bots to finish!**")
         await self.display(ctx, message.author.mention)
@@ -2836,145 +2901,305 @@ Deletes in-progress weekly update info on the play server
 Downloads the weekly update bundle from the build server and unpacks it'''
 
         await self.display(ctx, "Unpacking update bundle...")
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpreset", None)
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpreset")
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpreset")
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpreset")
-        await self.run(ctx, "cp -a /home/epic/4_SHARED/project_epic_build_template.tgz /home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz")
+        await self.fast_copy(ctx, "/home/epic/4_SHARED/project_epic_build_template.tgz", "/home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz")
         await self.run(ctx, "tar xzf /home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz")
         await self.run(ctx, "rm -f /home/epic/5_SCRATCH/tmpreset/project_epic_build_template.tgz", None)
         await self.display(ctx, "Build server template data retrieved and ready for update.")
         await self.display(ctx, message.author.mention)
 
-    async def action_stop_at_minute(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
-        '''Starts a proxy shutdown timer the next HH:MM for the minute specified
+    async def action_schedule(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
+        '''Stops or restarts shards, or turns on maintenance mode, at a set time, with a countdown for players
 
-Optionally, set a reason. The default reason is "maintenance":
-{cmdPrefix}stop at 15
-{cmdPrefix}stop at 0 weekly update
-If the reason is weekly update, and the timer has at least 5 minutes left,
-old coreprotect data will be removed at the 5 minute mark.
+`{cmdPrefix}schedule stop|restart --at|--in <time> --shards <shards> [--reason <reason>]`
+`{cmdPrefix}schedule maintenance --at|--in <time> [--reason <reason>]`
+`{cmdPrefix}schedule list`
+`{cmdPrefix}schedule cancel [id]`
+
+--at takes a minute (the next time the clock is at that minute past the hour) or a Discord timestamp from `{cmdPrefix}get timestamp`.
+--in takes a time from now, such as `15 minutes` or `1h30m`.
+--shards takes running shards on any host, separated by spaces or commas. `*` is every shard and proxy, and `zenith*` is every shard starting with zenith.
+--reason is shown to players. It goes last and doesn't need quotes.
+
+Players are told up to an hour before. Only players on the affected shards see the countdown, or everyone if a proxy is one of them.
+Schedules are kept if the bot restarts. One that comes due while the bot is down is reported, not run.
+
+Examples:
+`{cmdPrefix}schedule restart --in 15 minutes --shards zenith* --reason Plugin hotfix`
+`{cmdPrefix}schedule stop --at 0 --shards * --reason Weekly update`
 '''
 
-        commandArgs = message.content[len(config.PREFIX + cmd) + 1:].strip().split(maxsplit=1)
-        reason = "maintenance"
-        if len(commandArgs) == 0:
-            await self.display(ctx, "Error: Please specify at which minute past the hour to stop.")
-            await self.display(ctx, message.author.mention)
-            return
-        if len(commandArgs) >= 2:
-            reason = commandArgs[1]
+        words = message.content[len(config.PREFIX + cmd):].split(maxsplit=1)
+        action = words[0] if words else ""
+        arguments = words[1] if len(words) > 1 else ""
+
+        if action == "list" and not arguments:
+            await self._schedule_list(ctx)
+        elif action == "cancel":
+            await self._schedule_cancel(ctx, arguments.strip())
+        elif action in ("stop", "restart", "maintenance"):
+            await self._schedule_add(ctx, f"{config.PREFIX}{cmd}", action, arguments, message)
+        else:
+            await self.help_internal(ctx, [cmd], message.author)
+
+    async def _schedule_add(self, ctx: discord.ext.commands.Context, prog, action, arguments, message: discord.Message):
+        """Checks a new scheduled action, saves it and starts waiting for its time"""
         try:
-            target_minute = int(commandArgs[0])
-        except Exception:
-            await self.display(ctx, f"Error: Minute must be an integer: {commandArgs[0]!r}")
-            await self.display(ctx, message.author.mention)
+            unix_time, patterns, reason = parse_schedule(prog, action, arguments, datetime.now(timezone.utc))
+        except CommandArgumentError as ex:
+            await self.display_verbatim(ctx, str(ex))
             return
 
-        if target_minute not in range(60):
-            await self.display(ctx, f"Error: Minute must be in 0..59: {target_minute}")
-            await self.display(ctx, message.author.mention)
+        shards = []
+        if action != "maintenance":
+            running = await self._running_shards()
+            unmatched = unmatched_patterns(patterns, running)
+            if unmatched:
+                await self.display(ctx, f"No running shard matches `{' '.join(unmatched)}`, so nothing was scheduled")
+                return
+            shards = matching_shards(patterns, running)
+            for shard in shards:
+                lockout = await self.check_lockout(ctx, message.author.name, shard)
+                if lockout and lockout.expiration.timestamp() > unix_time:
+                    await self.display(ctx, "That lockout lasts past the scheduled time, so nothing was scheduled")
+                    return
+
+        scheduled = ScheduledAction(
+            id=self._schedule_store.next_id(), action=action, time=unix_time, patterns=patterns, reason=reason,
+            author_name=message.author.name, author_id=message.author.id, channel_id=message.channel.id, shards=shards,
+        )
+        self._schedule_store.save(scheduled)
+        self._schedule_start(ctx, scheduled)
+
+        text = f"Scheduled #{scheduled.id}: {scheduled.summary} at {get_discord_timestamp(unix_time, ':F')} ({get_discord_timestamp(unix_time, ':R')})"
+        if shards:
+            text += f"\nShards: {', '.join(shards)}"
+        self._schedule_post(ctx, f"{text}\nCancel with `{prog} cancel {scheduled.id}`")
+
+    async def _schedule_list(self, ctx: discord.ext.commands.Context):
+        """Lists what is scheduled, soonest first"""
+        lines = []
+        for scheduled, _ in sorted(self._scheduled.values(), key=lambda entry: entry[0].time):
+            lines.append(f"#{scheduled.id}: {scheduled.summary} at {get_discord_timestamp(scheduled.time, ':F')}"
+                         f" ({get_discord_timestamp(scheduled.time, ':R')}) by `{scheduled.author_name}`")
+        await self.display(ctx, "\n".join(lines) or "Nothing is scheduled")
+
+    async def _schedule_cancel(self, ctx: discord.ext.commands.Context, id_text):
+        """Cancels a scheduled action by its id, or the only one there is"""
+        if not id_text and len(self._scheduled) == 1:
+            id_text = str(next(iter(self._scheduled)))
+        id_text = id_text.lstrip("#")
+        if not id_text.isdecimal() or int(id_text) not in self._scheduled:
+            await self.display(ctx, "Which one?" if self._scheduled and not id_text else "There is no scheduled action with that id")
+            await self._schedule_list(ctx)
             return
 
-        tz = timezone.utc
-        second = timedelta(seconds=1)
-        now = datetime.now(tz)
-        stop_time = datetime(now.year, now.month, now.day, now.hour, target_minute, tzinfo=tz)
-        if stop_time < now:
-            stop_time += timedelta(hours=1)
+        scheduled, task = self._scheduled[int(id_text)]
+        if scheduled.seconds_left <= 0:
+            await self.display(ctx, f"#{scheduled.id} has already started")
+            return
+        self._schedule_store.delete(scheduled.id)
+        del self._scheduled[scheduled.id]
+        task.cancel()
+        self._schedule_post(ctx, f"Cancelled #{scheduled.id}: {scheduled.summary}")
+        await self._schedule_tell_cancelled(scheduled)
 
-        countdown_targets = sorted([
-            60 * 50,
-            60 * 40,
-            60 * 30,
-            60 * 20,
-            60 * 10,
-            60 * 7,
-            60 * 5,
-            60 * 3,
-            60 * 2,
-            60,
-            30,
-            15,
-            5,
-            4,
-            3,
-            2,
-            1,
-        ], reverse=True)
+    def resume_scheduled(self):
+        """Picks up the actions that were scheduled before the bot restarted"""
+        actions, errors = self._schedule_store.load()
+        fallback_channel = self._bot.get_channel(config.CHANNELS[0])
+        for path, ex in errors:
+            logger.error("Can't read scheduled action %s: %s", path, ex)
+            self._schedule_post(fallback_channel, f"**ERROR**: Can't read scheduled action `{path}`, so it won't run")
+        for scheduled in actions:
+            channel = self._bot.get_channel(scheduled.channel_id) or fallback_channel
+            if scheduled.seconds_left > 0:
+                self._schedule_start(channel, scheduled, resumed=True)
+                self._schedule_post(channel, f"Still scheduled after a bot restart: #{scheduled.id}: {scheduled.summary}"
+                                    f" {get_discord_timestamp(scheduled.time, ':R')}")
+            elif channel is None:
+                logger.error("No channel to report a missed scheduled action in; keeping it for the next start: %s", scheduled)
+            else:
+                self._schedule_store.delete(scheduled.id)
+                self._schedule_post(channel, f"<@{scheduled.author_id}> #{scheduled.id}: {scheduled.summary} was due"
+                                    f" {get_discord_timestamp(scheduled.time, ':R')}, but the bot restarted before finishing it."
+                                    f" It won't be tried again; check `{config.PREFIX}list shards`")
 
-        await self.send_tablist_event("SCHEDULED_MAINTENANCE", ((stop_time - now) / second) // 1)
-        await self.broadcast_json_msg([
-                                 "",
-                                 {"text":"[Alert] ", "color":"red"},
-                                 {"text":"Monumenta is going down at ", "color":"white"},
-                                 {"text":stop_time.strftime('%I:%M %p UTC'), "color":"red"},
-                                 {"text":". " + reason + ". Check our discord for details.", "color":"white"}
-                             ])
-        await self.display(ctx, f"Server stopping at <t:{int(stop_time.timestamp())}> (<t:{int(stop_time.timestamp())}:R>)")
+    async def wait_for_scheduled(self):
+        """Waits until nothing is scheduled any more"""
+        while self._scheduled or self._schedule_posts:
+            await asyncio.sleep(1)
 
-        def seconds_to_string(seconds):
-            if seconds == 0:
-                return "now"
-            if seconds == 1:
-                return "1 second"
-            if seconds < 60:
-                return f"{seconds} seconds"
+    def _schedule_start(self, ctx: discord.ext.commands.Context, scheduled, resumed=False):
+        """Starts waiting for a scheduled action's time"""
+        task = asyncio.create_task(self._schedule_run(ctx, scheduled, resumed))
+        self._scheduled[scheduled.id] = (scheduled, task)
 
-            minutes = seconds // 60
-            if minutes == 1:
-                return "1 minute"
-            return f"{minutes} minutes"
+    def _schedule_post(self, ctx: discord.ext.commands.Context, text):
+        """Sends a message in the background, after the ones before it. The countdown never waits for Discord, which may be rate limiting the bot"""
+        async def post():
+            async with self._schedule_post_lock:
+                try:
+                    await self.display(ctx, text)
+                except Exception:
+                    logger.exception("Failed to send a message about a scheduled action: %s", text)
 
-        async def send_broadcast_stop_msg(seconds):
-            await self.send_tablist_event("SCHEDULED_MAINTENANCE", seconds)
-            time_left = seconds_to_string(seconds)
-            await self.broadcast_json_msg([
-                                 "",
-                                 {"text":"[Alert] ", "color":"red"},
-                                 {"text":"The Monumenta server is stopping in ", "color":"white"},
-                                 {"text":time_left, "color":"red"},
-                                 {"text":". " + reason + ". Check our discord for details."}
-                             ])
-            await self.display(ctx, f"{time_left} to stop")
+        task = asyncio.create_task(post())
+        self._schedule_posts.add(task)
+        task.add_done_callback(self._schedule_posts.discard)
 
-        while countdown_targets:
-            next_target = countdown_targets.pop(0)
-            remaining_seconds = (stop_time - datetime.now(tz)) / second
-            if remaining_seconds < next_target:
+    def _online_shards(self):
+        """The names of the shards and proxies on any host that are sending heartbeats"""
+        if self._socket is None:
+            return set()
+        return {name for name, heartbeat in self._socket.remote_heartbeats().items()
+                if heartbeat.get("server-type", "minecraft") in ("minecraft", "proxy")}
+
+    async def _running_shards(self, also=()):
+        """The names of the shards and proxies on any host that are set to run
+
+        Kubernetes doesn't say which deployments are shards, so those are the ones in this bot's config, the ones
+        sending heartbeats, the names in also, and the ones named like a proxy.
+        """
+        deployments = await self._k8s.list()
+        known = set(self._shards) | self._online_shards() | set(also) | {name for name in deployments if is_proxy(name)}
+        return {name for name in known if deployments.get(name, {}).get("replicas") == 1}
+
+    def _schedule_audience(self, scheduled):
+        """The shards whose players are affected, as destinations for a broadcast"""
+        if scheduled.action == "maintenance":
+            return ["*"]
+        affected = matching_shards(scheduled.patterns, self._online_shards() | set(scheduled.shards))
+        return ["*"] if any(is_proxy(shard) for shard in affected) else affected
+
+    async def _schedule_tell(self, destinations, text, highlight, rest):
+        """Shows an alert to the players on some shards. Not getting through to them doesn't hold up the action"""
+        try:
+            for shard in destinations:
+                await self.broadcast_json_msg([
+                    "",
+                    {"text": "[Alert] ", "color": "red"},
+                    {"text": text, "color": "white"},
+                    {"text": highlight, "color": "red"},
+                    {"text": rest, "color": "white"},
+                ], shard=shard)
+        except Exception as ex:
+            logger.warning("Failed to tell players about a scheduled action: %s", ex)
+
+    async def _schedule_tell_cancelled(self, scheduled):
+        """Tells everyone that an action isn't happening, if they were told that it would"""
+        if scheduled.seconds_left < NOTICE_SECONDS:
+            what = {"stop": "shutdown", "restart": "restart", "maintenance": "maintenance"}[scheduled.action]
+            await self._schedule_tell(["*"], f"The {what} scheduled for ", self._schedule_clock(scheduled), " was cancelled.")
+
+    @staticmethod
+    def _schedule_clock(scheduled):
+        return datetime.fromtimestamp(scheduled.time, timezone.utc).strftime('%I:%M %p UTC')
+
+    async def _schedule_run(self, ctx: discord.ext.commands.Context, scheduled, resumed):
+        """Waits for a scheduled action's time, counting down for players, then does it and reports the result"""
+        # Players have been told already if the bot restarted within the last hour before it
+        announce = not resumed or scheduled.seconds_left > NOTICE_SECONDS
+        try:
+            await asyncio.sleep(max(0, scheduled.seconds_left - NOTICE_SECONDS))
+
+            stop_time = datetime.fromtimestamp(scheduled.time, timezone.utc)
+            async with self.tablist_event("SCHEDULED_MAINTENANCE", stop_time, shard=f"schedule-{scheduled.id}",
+                                          get_destinations=lambda: self._schedule_audience(scheduled)):
+                await self._schedule_countdown(ctx, scheduled, announce=announce)
+                self._schedule_post(ctx, f"Starting #{scheduled.id}: {scheduled.summary}")
+                await self._schedule_act(scheduled)
+            self._schedule_post(ctx, f"Finished #{scheduled.id}: {scheduled.summary} <@{scheduled.author_id}>")
+        except LockoutException as ex:
+            self._schedule_post(ctx, f"A lockout prevented #{scheduled.id}: {scheduled.summary} <@{scheduled.author_id}>\n{ex}")
+            await self._schedule_tell_cancelled(scheduled)
+        except Exception as ex:
+            logger.exception("Scheduled action failed: %s", scheduled)
+            text = str(ex) if isinstance(ex, ScheduleError) else repr(ex)
+            self._schedule_post(ctx, f"**ERROR** in #{scheduled.id}: {scheduled.summary} <@{scheduled.author_id}>\n```\n{escape_triple_backtick(text)}\n```")
+
+        # Not reached if the task is cancelled: when the bot is shutting down, the saved file is what resumes this
+        self._schedule_store.delete(scheduled.id)
+        self._scheduled.pop(scheduled.id, None)
+
+    async def _schedule_countdown(self, ctx: discord.ext.commands.Context, scheduled, announce):
+        """Returns at a scheduled action's time, having told players on the way
+
+        announce is whether everyone is told at the start, and not only the players affected.
+        """
+        everyone = self._schedule_audience(scheduled) == ["*"]
+        verb = {"stop": "stopping", "restart": "restarting", "maintenance": "going into maintenance"}[scheduled.action]
+        end = "" if scheduled.reason[-1] in ".!?" else "."
+        details = f". {scheduled.reason}{end}" + (" Check our Discord for details." if everyone else "")
+
+        if announce:
+            who = "Monumenta is" if everyone else f"{', '.join(scheduled.shards)} {'is' if len(scheduled.shards) == 1 else 'are'}"
+            minutes = max(60, math.ceil(scheduled.seconds_left / 60) * 60)
+            await self._schedule_tell(["*"], f"{who} {verb} at ", f"{self._schedule_clock(scheduled)} (in {format_time_left(minutes)})", details)
+
+        for mark in COUNTDOWN:
+            delay = scheduled.seconds_left - mark
+            if delay < 0:
                 continue
-            try:
-                async with asyncio.timeout(remaining_seconds - next_target):
-                    while True:
-                        await asyncio.sleep(3)
-                        remaining_seconds = (stop_time - datetime.now(tz)) / second
-                        await self.send_tablist_event("SCHEDULED_MAINTENANCE", remaining_seconds)
-            except TimeoutError:
-                pass
+            await asyncio.sleep(delay)
+            time_left = format_time_left(mark)
+            if mark >= DISCORD_COUNTDOWN_END:
+                self._schedule_post(ctx, f"#{scheduled.id}: {time_left} left")
+            audience = self._schedule_audience(scheduled)
+            await self._schedule_tell(audience, f"{'Monumenta' if everyone else 'This shard'} is {verb} in ", time_left, details)
+            if mark == 15 and scheduled.action != "maintenance":
+                try:
+                    for shard in audience:
+                        await self.broadcast_command('save-all', shard=shard)
+                except Exception as ex:
+                    logger.warning("Failed to save shards before a scheduled action: %s", ex)
+        await asyncio.sleep(max(0, scheduled.seconds_left))
 
-            if next_target == 60 * 5 and "weekly update" in reason:
-                await self.display(ctx, "Clearing coreprotect data older than 30 days")
-                for shard in self._shards:
-                    if "plots" in shard:
-                        await self.broadcast_command('co purge t:180d', shard=shard)
-                    elif shard not in ["build",]:
-                        await self.broadcast_command('co purge t:30d', shard=shard)
-            if next_target == 15:
-                await self.broadcast_command('save-all')
+    async def _schedule_act(self, scheduled):
+        """Does what was scheduled"""
+        if scheduled.action == "maintenance":
+            await self.broadcast_command('maintenance on', server_type="proxy")
+            return
 
-            await send_broadcast_stop_msg(next_target)
+        shards = matching_shards(scheduled.patterns, await self._running_shards(also=scheduled.shards))
+        if not shards:
+            raise Exception("none of the shards are running any more")
+        # All of them are checked before any is touched, so a lockout can't leave this half done
+        lockout_api = LockoutAPI(config.K8S_NAMESPACE)
+        for shard in shards:
+            lockout = await lockout_api.check(shard)
+            if lockout is not None and lockout.owner != scheduled.author_name:
+                raise lockout.as_discord_exception()
 
-        # Stop velocity (I guess you could uh... run maintenance?)
-        await self.broadcast_command('maintenance on', server_type="proxy")
-        await asyncio.sleep(5)
-        # TODO: don't hardcode velocity instances here - label k8s deployments with their server type
-        # (minecraft/proxy) and select proxies by that label. Stopped shards send no heartbeats, so their
-        # type can't come from network relay.
-        shards = await self._k8s.list()
-        velocityShards = list(filter(lambda x: (x.startswith("velocity")), shards))
-        await self.stop(ctx, velocityShards, owner=message)
+        # Proxies go down first and come back last, so nobody is moved between shards that are stopping.
+        # This uses Kubernetes directly, as self.stop() and self.start() wait for Discord. A step that fails doesn't
+        # prevent the ones after it, but being cancelled does: the bot is exiting, and reports it when it is back.
+        errors = []
 
-        await self.display(ctx, message.author.mention)
-        await self.send_tablist_event("SCHEDULED_MAINTENANCE", -1)
+        async def attempt(step, names):
+            if names:
+                try:
+                    await step(names)
+                except Exception as ex:
+                    logger.exception("Part of a scheduled action failed: %s", scheduled)
+                    errors.append(str(ex))
+
+        proxies = [shard for shard in shards if is_proxy(shard)]
+        others = [shard for shard in shards if not is_proxy(shard)]
+        await attempt(self._k8s.stop, proxies)
+        await attempt(self._k8s.stop, others)
+        if scheduled.action == "restart":
+            # Starting a shard whose old pod is still shutting down would have two servers using one world
+            deployments = await self._k8s.list()
+            stuck = [shard for shard in shards if "pod_name" in deployments[shard]]
+            await attempt(self._k8s.start, [shard for shard in others if shard not in stuck])
+            await attempt(self._k8s.start, [shard for shard in proxies if shard not in stuck])
+            if stuck:
+                errors.append(f"Not started again, as they took too long to stop: {', '.join(stuck)}")
+        if errors:
+            raise ScheduleError("\n".join(errors))
 
     async def action_stop_and_backup(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''Dangerous!
@@ -2998,8 +3223,8 @@ DELETES DUNGEON CORE PROTECT DATA'''
                 return
 
         await self.display(ctx, "Deleting cache and select FAWE and CoreProtect data...")
+        dirs_to_del = []
         for shard in self._shards:
-            dirs_to_del = []
             dirs_to_del.append(f"{self._shards[shard]}/cache")
 
             if shard not in ["build",]:
@@ -3010,28 +3235,33 @@ DELETES DUNGEON CORE PROTECT DATA'''
             if shard in ["tutorial",]:
                 dirs_to_del.append(f"{self._shards[shard]}/plugins/CoreProtect")
 
-            await self.run(ctx, f"rm -rf {' '.join(dirs_to_del)}")
+        # Wait for all of them even if one fails, so nothing is still being deleted when this command stops
+        results = await asyncio.gather(*(self.fast_delete(ctx, path) for path in dirs_to_del), return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
 
         if "valley" in self._shards:
             await self.display(ctx, "Saving valley warps, ops, and banned players")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/valley/plugins/")
-            await self.run(ctx, "rm -rf /home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps")
-            await self.run(ctx, f"cp -a {self._shards['valley']}/banned-ips.json /home/epic/4_SHARED/op-ban-sync/valley/")
-            await self.run(ctx, f"cp -a {self._shards['valley']}/banned-players.json /home/epic/4_SHARED/op-ban-sync/valley/")
-            await self.run(ctx, f"cp -a {self._shards['valley']}/ops.json /home/epic/4_SHARED/op-ban-sync/valley/")
-            await self.run(ctx, f"cp -a {self._shards['valley']}/plugins/MonumentaWarps /home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps")
+            await self.fast_delete(ctx, "/home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/banned-ips.json", "/home/epic/4_SHARED/op-ban-sync/valley/")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/banned-players.json", "/home/epic/4_SHARED/op-ban-sync/valley/")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/ops.json", "/home/epic/4_SHARED/op-ban-sync/valley/")
+            await self.fast_copy(ctx, f"{self._shards['valley']}/plugins/MonumentaWarps/", "/home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps")
 
         if "isles" in self._shards:
             await self.display(ctx, "Saving isles warps")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/isles/plugins/")
-            await self.run(ctx, "rm -rf /home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps")
-            await self.run(ctx, f"cp -a {self._shards['isles']}/plugins/MonumentaWarps /home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps")
+            await self.fast_delete(ctx, "/home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps")
+            await self.fast_copy(ctx, f"{self._shards['isles']}/plugins/MonumentaWarps/", "/home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps")
 
         if "ring" in self._shards:
             await self.display(ctx, "Saving ring warps")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/ring/plugins/")
-            await self.run(ctx, "rm -rf /home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
-            await self.run(ctx, f"cp -a {self._shards['ring']}/plugins/MonumentaWarps /home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps", ret=(0, 1,))
+            await self.fast_delete(ctx, "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
+            if os.path.isdir(f"{self._shards['ring']}/plugins/MonumentaWarps"):
+                await self.fast_copy(ctx, f"{self._shards['ring']}/plugins/MonumentaWarps/", "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
             await self.run(ctx, "mkdir -p /home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps")
 
         if config.COMMON_WEEKLY_UPDATE_TASKS:
@@ -3108,6 +3338,7 @@ DELETES DUNGEON CORE PROTECT DATA'''
     async def action_weekly_update(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''Dangerous!
 Performs the weekly update on the play server. Requires StopAndBackupAction.
+Maintenance mode is on when the proxies are started again.
 
 `{cmdPrefix}weekly update [first phase] [--last <phase>] [--skip <phase> <phase>,<phase>...]`
 Runs phases from the first phase (default 0) to the last (default all), leaving out skipped ones.
@@ -3207,7 +3438,7 @@ Skipped phases can be separated by spaces or commas, and --skip can be given mor
 
         if phase(7) and "purgatory" in self._shards:
             await self.display(ctx, "Copying purgatory...")
-            await self.run(ctx, f"rm -rf {self._shards['purgatory']}")
+            await self.fast_delete(ctx, f"{self._shards['purgatory']}")
             await self.run(ctx, f"mv /home/epic/5_SCRATCH/tmpreset/TEMPLATE/purgatory {self._shards['purgatory']}")
 
         if phase(8) and config.COMMON_WEEKLY_UPDATE_TASKS:
@@ -3287,35 +3518,34 @@ Skipped phases can be separated by spaces or commas, and --skip can be given mor
         if phase(21):
             for shard in self._shards:
                 if shard not in ["build",] and not shard.startswith("bungee") and not shard.startswith("velocity"):
-                    await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/valley/banned-ips.json {self._shards[shard]}/")
-                    await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/valley/banned-players.json {self._shards[shard]}/")
-                    await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/valley/ops.json {self._shards[shard]}/")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/valley/banned-ips.json", f"{self._shards[shard]}/")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/valley/banned-players.json", f"{self._shards[shard]}/")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/valley/ops.json", f"{self._shards[shard]}/")
 
                 if os.path.isdir(f"{self._shards[shard]}/Project_Epic-valley"):
                     await self.run(ctx, f"mkdir -p {self._shards[shard]}/plugins")
-                    await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps {self._shards[shard]}/plugins/MonumentaWarps")
+                    await self.fast_delete(ctx, f"{self._shards[shard]}/plugins/MonumentaWarps")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/valley/plugins/MonumentaWarps/", f"{self._shards[shard]}/plugins/MonumentaWarps")
 
                 if os.path.isdir(f"{self._shards[shard]}/Project_Epic-isles"):
                     await self.run(ctx, f"mkdir -p {self._shards[shard]}/plugins")
-                    await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps {self._shards[shard]}/plugins/MonumentaWarps")
+                    await self.fast_delete(ctx, f"{self._shards[shard]}/plugins/MonumentaWarps")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/isles/plugins/MonumentaWarps/", f"{self._shards[shard]}/plugins/MonumentaWarps")
 
                 if os.path.isdir(f"{self._shards[shard]}/Project_Epic-ring"):
                     await self.run(ctx, f"mkdir -p {self._shards[shard]}/plugins")
-                    await self.run(ctx, f"cp -af /home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps {self._shards[shard]}/plugins/MonumentaWarps")
-
-                # Enable maintenance mode on all bungee shards
-                # Maintenance mode should be enabled via ~stop at
-                # if shard.startswith("bungee"):
-                #   await self.run(ctx, ["perl", "-p", "-i", "-e", "s|enabled: *false|enabled: true|g", f"{self._shards[shard]}/plugins/BungeeDisplay/config.yml"])
+                    await self.fast_delete(ctx, f"{self._shards[shard]}/plugins/MonumentaWarps")
+                    await self.fast_copy(ctx, "/home/epic/4_SHARED/op-ban-sync/ring/plugins/MonumentaWarps/", f"{self._shards[shard]}/plugins/MonumentaWarps")
 
         await self.cd(ctx, self._server_dir)
         if phase(22):
+            # This also turns on maintenance mode on the proxies
             await self.display(ctx, "Generating per-shard config...")
             await self.run(ctx, os.path.join(_top_level, "utility_code/gen_server_config.py --play " + " ".join(self._shards.keys())))
 
         if phase(23):
             await self.display(ctx, "Checking for broken symbolic links...")
-            await self.run(ctx, ["find", self._server_dir, "-path", f"{self._server_dir.rstrip('/')}/0_DELETING_*", "-prune", "-o", "-xtype", "l", "-print"], displayOutput=True)
+            await self.find_broken_links(ctx)
 
         # Also used by the backup phase below to find the snapshot to back up from
         snap = f"weekly_update_{datetime.now().strftime('%Y_%m_%d')}_post"
@@ -3379,7 +3609,7 @@ Archives the previous stage server contents under 0_PREVIOUS '''
         await self.stop(ctx, [shard for shard in self._shards if shard in shards], owner=message)
 
         await self.display(ctx, "Removing previous 0_STAGE directories")
-        await self.run(ctx, f"rm -rf {self._server_dir}/0_STAGE")
+        await self.fast_delete(ctx, f"{self._server_dir}/0_STAGE")
         await self.run(ctx, f"mkdir {self._server_dir}/0_STAGE")
 
         tasks = []
@@ -3448,9 +3678,11 @@ Archives the previous stage server contents under 0_PREVIOUS '''
             await self.cd(ctx, f"{self._server_dir}")
             await self.run(ctx, [os.path.join(_top_level, "utility_code/sync_mysql.sh"), self._k8s.namespace], displayOutput=True)
 
-            # Note that this needs to be fairly long after starting redis to give it time to load
-            # Unfortunately, this means we need to add an artificial wait here, since we just pulled redis and can't pull it earlier in the process
-            await asyncio.sleep(300)
+            await self.display(ctx, "Waiting for redis to load...")
+            async with asyncio.timeout(600):
+                # Until it has loaded everything, redis answers with an error instead of PONG
+                while "PONG" not in await self.run(ctx, "redis-cli -h redis ping", ret=None, suppressStdErr=True):
+                    await asyncio.sleep(5)
 
             await self.display(ctx, "Truncating playerdata history...")
             await self.run(ctx, [os.path.join(_top_level, "rust/bin/redis_truncate_playerdata"), 'redis://redis/', 'play', '1'], displayOutput=True)
@@ -3540,7 +3772,7 @@ Archives the previous stage server contents under 0_PREVIOUS '''
         shards_str = " ".join(message["shards"])
         await self.display(ctx, f"Got stage request for shards:\n> {shards_str}")
         await self.cd(ctx, f"{self._server_dir}")
-        await self.run(ctx, ["bash", "-c", f"tar cf - {shards_str} | lz4 | nc -N {message['address']} {message['port']}"])
+        await self.run(ctx, ["bash", "-c", f"tar cf - --exclude='*/plugins/CoreProtect/database.db*' {shards_str} | lz4 | nc -N {message['address']} {message['port']}"])
         await self.display(ctx, "Completed sending stage data")
 
     async def action_update_items(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
@@ -3786,10 +4018,10 @@ Syntax:
         await self.run(ctx, "rm -rf banned-ips.json banned-players.json command_registration.json whitelist.json usercache.json version_history.json cache logs plugins/ChestSort/playerdata Monumenta-White-Demo/advancements Monumenta-White-Demo/playerdata Monumenta-White-Demo/stats Monumenta-White-Demo/DIM-1 Monumenta-White-Demo/DIM1 Monumenta-White-Demo/data")
 
         # Make a copy of the demo
-        await self.run(ctx, "rm -rf /home/epic/5_SCRATCH/tmpdemo")
+        await self.fast_delete(ctx, "/home/epic/5_SCRATCH/tmpdemo")
         await self.run(ctx, "mkdir -p /home/epic/5_SCRATCH/tmpdemo")
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpdemo")
-        await self.run(ctx, ["cp", "-a", "/home/epic/project_epic/Monumenta Demo - The Halls of Wind and Blood", "."])
+        await self.fast_copy(ctx, "/home/epic/project_epic/Monumenta Demo - The Halls of Wind and Blood", "./")
 
         # Turn off the whitelist, set it to normal mode, and delete the ops file
         await self.cd(ctx, "Monumenta Demo - The Halls of Wind and Blood")
@@ -3801,7 +4033,7 @@ Syntax:
         # Package up the release
         await self.cd(ctx, "/home/epic/5_SCRATCH/tmpdemo")
         await self.run(ctx, ["zip", "-rq", f"/home/epic/4_SHARED/monumenta_demo/Monumenta Demo - The Halls of Wind and Blood V{version}.zip", "Monumenta Demo - The Halls of Wind and Blood"])
-        await self.run(ctx, ["rm", "-rf", "Monumenta Demo - The Halls of Wind and Blood"])
+        await self.fast_delete(ctx, "Monumenta Demo - The Halls of Wind and Blood")
 
         await self.start(ctx, "white-demo", owner=message)
 
