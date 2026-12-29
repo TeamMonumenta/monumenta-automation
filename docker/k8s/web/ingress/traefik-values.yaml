@@ -45,6 +45,9 @@ accessLog:
 global:
   checkNewVersion: false
 
+# Same node as the Cloudflare tunnel and most websites
+nodeSelector:
+  kubernetes.io/hostname: monumenta-17
 priorityClassName: monumenta-infra
 resources:
   requests:
