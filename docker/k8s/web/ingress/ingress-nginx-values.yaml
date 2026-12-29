@@ -8,13 +8,3 @@ namespaceOverride: "web"
 controller:
   extraArgs:
     default-ssl-certificate: "web/playmonumenta-cloudflare-tls"
-  priorityClassName: monumenta-infra
-  # nginx starts one worker per CPU in the limit. Without a limit it had 64 workers and used
-  # 850 MiB, but never more than 0.04 cores (10 days to 2026-12-26). The memory request is a guess for 4 workers.
-  resources:
-    requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      cpu: "4"
-      memory: 2Gi
