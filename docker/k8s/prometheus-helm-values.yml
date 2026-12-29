@@ -13,7 +13,7 @@
 #
 # Then install the helm chart:
 # helm install kube-prometheus-stack --values prometheus-helm-values.yml --set grafana.adminPassword=... oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 82.16.0
-# Default password prom-operator if admin password not passed in
+# Without grafana.adminPassword the chart picks a random password and puts it in the secret kube-prometheus-stack-grafana
 #
 # Then apply the prometheus-monitors.yml file
 #
