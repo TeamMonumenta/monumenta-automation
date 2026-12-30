@@ -4,7 +4,7 @@ RUN apt-get update && \
 	apt-get install -y --no-install-recommends ca-certificates fontconfig fonts-dejavu-core wget && \
 	rm -rf /var/lib/apt/lists/*
 
-ENV JBR_REL=jbr_ft-21.0.6-linux-x64-b872.85
+ENV JBR_REL=jbr_ft-21.0.13.1-linux-x64-b1163.136
 RUN mkdir /jbr && \
 	cd /jbr && \
 	wget -q https://cache-redirector.jetbrains.com/intellij-jbr/$JBR_REL.tar.gz && \

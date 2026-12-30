@@ -30,7 +30,7 @@ spec:
       priorityClassName: monumenta-build
       containers:
         - name: adminer
-          image: adminer:4.6
+          image: adminer:5.4.2
           resources:
             requests:
               cpu: 10m
