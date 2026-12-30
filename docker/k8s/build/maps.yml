@@ -90,7 +90,7 @@ spec:
             type: Directory
       containers:
       - name: maps
-        image: nginx:stable
+        image: nginx:1.30.9
         resources:
           # nginx, static files. Peak 36 MiB working set (10 days to 2026-12-05).
           requests:

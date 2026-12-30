@@ -83,7 +83,7 @@ spec:
             type: Directory
       containers:
       - name: web-files
-        image: nginx:stable
+        image: nginx:1.30.9
         resources:
           # nginx, static files. Peak 49 MiB working set (10 days to 2026-12-05).
           requests:

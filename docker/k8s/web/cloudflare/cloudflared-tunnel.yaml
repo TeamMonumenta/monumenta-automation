@@ -33,7 +33,7 @@ spec:
           - name: net.ipv4.ping_group_range
             value: "65532 65532"
       containers:
-        - image: cloudflare/cloudflared:latest
+        - image: cloudflare/cloudflared:2026.12.2
           name: cloudflared
           resources:
             # Peak 68 MiB working set (10 days to 2026-12-05).

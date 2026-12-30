@@ -68,7 +68,7 @@ spec:
             cpu: 500m
             memory: 8Gi
       - name: redis-exporter
-        image: oliver006/redis_exporter:latest
+        image: oliver006/redis_exporter:v1.100.0
         resources:
           # Peak 27 MiB working set (10 days to 2026-12-05).
           requests:

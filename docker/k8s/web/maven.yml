@@ -80,7 +80,7 @@ spec:
             type: Directory
       containers:
       - name: maven
-        image: ghcr.io/dzikoysk/reposilite
+        image: ghcr.io/dzikoysk/reposilite:3.6.9
         env:
         - name: JAVA_TOOL_OPTIONS
           value: "-XX:-UseBASE64Intrinsics"
