@@ -30,6 +30,7 @@ for folder in folders:
         sys.exit(f"ERROR: Shard folder '{folder}' doesn't exist")
 
     shard_name = os.path.basename(folder)
+    # TODO: Support names with a region, like zenith-eu-2. The names built below need the region too
     dash_idx = shard_name.rfind("-")
     shard_index = 1
     if dash_idx > 0:

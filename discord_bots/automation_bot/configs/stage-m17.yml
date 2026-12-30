@@ -39,12 +39,15 @@ stage_source:
             - valley-2
             - velocity-17
             - zenith-2
+        # Shards with a different name on stage than on play
+        rename:
+            valley-2: valley-na-2
 
 common_weekly_update_tasks: false
 
 shards:
     ring-2: /home/epic/stage/m17/ring-2/
-    valley-2: /home/epic/stage/m17/valley-2/
+    valley-na-2: /home/epic/stage/m17/valley-na-2/
     velocity-17: /home/epic/stage/m17/velocity-17/
     zenith-2: /home/epic/stage/m17/zenith-2/
 
