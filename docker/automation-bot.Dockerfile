@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# pypy and redis-cli come from exact tags so rebuilds are repeatable; Dependabot proposes updates.
+# pypy and redis-cli come from exact tags so rebuilds are repeatable.
 # pypy's ssl module links the system OpenSSL. The bookworm build works with Ubuntu 24.04's 3.0,
 # the trixie one needs 3.3.
 FROM pypy:3.11-7.3.23-slim-bookworm AS pypy

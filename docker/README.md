@@ -10,11 +10,8 @@ docker login docker.pkg.github.com
 
 # Push
 
-```
-docker push docker.pkg.github.com/teammonumenta/monumenta-automation/monumenta-java-shard
-docker push docker.pkg.github.com/teammonumenta/monumenta-automation/monumenta-basic-ssh
-docker push docker.pkg.github.com/teammonumenta/monumenta-automation/monumenta-automation-bot
-```
+The build scripts push the image too, as `latest` and under a tag with its commit and date. To go back
+to an older build, put its tag in the deployment.
 
 # Kubernetes config for registry:
 

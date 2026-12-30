@@ -1,11 +1,12 @@
 # Installed into both python3 and pypy3 in the automation bot image, so scripts run under either.
-# Versions are exact and Dependabot proposes updates. Their own dependencies are not pinned.
+# Versions are exact. Their own dependencies are not pinned.
 
 aiohttp==3.14.5
 discord.py==2.7.1
 feedparser==6.0.14
 GitPython==3.2.1
 kubernetes==37.0.3
+# 2.5 and later need Python 3.12, and pypy is on 3.11
 numpy==2.4.6
 # 1.5.0 fails every connection under pypy 8 with "BufferError: Existing exports of data",
 # see https://github.com/pypy/pypy/issues/5612
