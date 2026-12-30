@@ -3399,7 +3399,7 @@ Archives the previous stage server contents under 0_PREVIOUS '''
         stage_dir = f"{self._server_dir}/0_STAGE"
         missing = [shard for source in config.STAGE_SOURCE.values() for shard in source["shards"] if not os.path.isdir(f"{stage_dir}/{shard}")]
         if missing:
-            await self.display(ctx, f"ERROR: Did not receive [{' '.join(missing)}] from play! The old {self._k8s.namespace} data has not been changed.")
+            await self.display(ctx, f"ERROR: Did not receive [{' '.join(missing)}] from play! The old data in {self._server_dir} has not been changed, and its shards are still stopped.")
             await self.display(ctx, message.author.mention)
             return
 
