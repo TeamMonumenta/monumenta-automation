@@ -49,7 +49,9 @@ server_dir: /home/epic/play/m19
 common_weekly_update_tasks: False
 
 shards:
+    isles-as-3: /home/epic/play/m19/isles-as-3/
     ring-as-10: /home/epic/play/m19/ring-as-10/
+    valley-as-4: /home/epic/play/m19/valley-as-4/
     velocity-19: /home/epic/play/m19/velocity-19/
 
 heartbeat_free_shards:
