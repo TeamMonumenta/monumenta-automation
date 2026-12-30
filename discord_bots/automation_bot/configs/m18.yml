@@ -49,6 +49,7 @@ server_dir: /home/epic/play/m18
 common_weekly_update_tasks: False
 
 shards:
+    ring-eu-11: /home/epic/play/m18/ring-eu-11/
     velocity-18: /home/epic/play/m18/velocity-18/
 
 heartbeat_free_shards:
