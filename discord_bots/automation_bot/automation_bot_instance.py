@@ -3395,6 +3395,18 @@ Archives the previous stage server contents under 0_PREVIOUS '''
         for task in tasks:
             await task
 
+        # The play bot's tar only warns about folders it can't find, so check before touching the old data
+        stage_dir = f"{self._server_dir}/0_STAGE"
+        missing = [shard for source in config.STAGE_SOURCE.values() for shard in source["shards"] if not os.path.isdir(f"{stage_dir}/{shard}")]
+        if missing:
+            await self.display(ctx, f"ERROR: Did not receive [{' '.join(missing)}] from play! The old data in {self._server_dir} has not been changed, and its shards are still stopped.")
+            await self.display(ctx, message.author.mention)
+            return
+
+        for source in config.STAGE_SOURCE.values():
+            for play_name, stage_name in source.get("rename", {}).items():
+                await self.run(ctx, ["mv", f"{stage_dir}/{play_name}", f"{stage_dir}/{stage_name}"])
+
         # Delete and re-create the 0_PREVIOUS directory
         await self.delete_in_background(ctx, f"{self._server_dir}/0_PREVIOUS")
         await self.run(ctx, f"mkdir -p {self._server_dir}/0_PREVIOUS")
