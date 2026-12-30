@@ -50,6 +50,7 @@
     },
     "valley-3": { "play" : { "node": "m17", "hugePageGB": 7, "cpuActiveProcessorCount": 4}, },
     "valley-as-4": { "play" : { "node": "m19", "hugePageGB": 7, "cpuActiveProcessorCount": 4}, },
+    "valley-eu-5": { "play" : { "node": "m18", "hugePageGB": 7, "cpuActiveProcessorCount": 4}, },
 
     # R2
     "isles": {
@@ -62,6 +63,7 @@
         "play" : { "node": "m17", "hugePageGB": 5, "cpuActiveProcessorCount": 4},
     },
     "isles-as-3": { "play" : { "node": "m19", "hugePageGB": 5, "cpuActiveProcessorCount": 4}, },
+    "isles-eu-4": { "play" : { "node": "m18", "hugePageGB": 5, "cpuActiveProcessorCount": 4}, },
 
     # R3
     "ring": {
