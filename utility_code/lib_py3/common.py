@@ -582,8 +582,7 @@ def get_shard_geo(shard: str):
     """Gets the geographic location for a shard if specified, like None for 'valley', or 'na' for 'valley-na-2'"""
     match = SHARD_NAME_REGEX.fullmatch(shard)
     if not match:
-        # Shard does not match expected naming convention - return as-is
-        return shard
+        return None
 
     return match[2]
 
@@ -591,9 +590,8 @@ def get_shard_number(shard: str):
     """Gets the number for a shard, like 1 for 'valley', or 2 for 'valley-na-2'"""
     match = SHARD_NAME_REGEX.fullmatch(shard)
     if not match:
-        # Shard does not match expected naming convention - return as-is
-        return shard
+        return 1
 
     number = match[3]
-    return 1 if number is None else number
+    return 1 if number is None else int(number)
 

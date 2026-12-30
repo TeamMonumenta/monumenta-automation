@@ -859,7 +859,7 @@ if __name__ == '__main__':
             config[servername]["copy_of"] = base
 
             # If the first instance of an overworld *isn't* named the base name for the overworld, link the dynmap
-            if get_shard_number(servername) == 1:
+            if base in ("valley", "isles", "ring") and get_shard_number(servername) == 1:
                 config[servername]["linked"] += dynmap
 
     # For plugins that should only load on the first instance (not very elegant solution, but it should work)
