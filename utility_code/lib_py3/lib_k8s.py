@@ -191,6 +191,9 @@ class KubernetesManager(object):
 
         pods = self._core.list_namespaced_pod(self._namespace, label_selector=selector)
         for pod in pods.items:
+            # Pods stopped by a host reboot stay listed until someone deletes them
+            if pod.status.phase in ("Succeeded", "Failed"):
+                continue
 
             pod_name = pod.metadata.name
             for deployment_name in result:
