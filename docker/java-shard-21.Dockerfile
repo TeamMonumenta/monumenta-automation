@@ -1,4 +1,4 @@
-FROM eclipse-temurin:21.0.13_9-jdk
+FROM eclipse-temurin:21.0.13.1_2-jdk
 
 # Check for mandatory build arguments
 ARG USERNAME

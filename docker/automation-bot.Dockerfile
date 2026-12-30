@@ -4,7 +4,7 @@
 # pypy's ssl module links the system OpenSSL. The bookworm build works with Ubuntu 24.04's 3.0,
 # the trixie one needs 3.3.
 FROM pypy:3.11-7.3.23-slim-bookworm AS pypy
-FROM redis:7.4.6 AS redis
+FROM redis:7.4.12 AS redis
 
 # Builds wheels for both interpreters, so the final image needs no compiler
 FROM ubuntu:24.04 AS wheels

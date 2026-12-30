@@ -53,18 +53,6 @@ spec:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: wiki-postgres-hugepages-config
-  namespace: web
-data:
-  postgresql.conf.sample: |
-    listen_addresses = '*'
-    huge_pages = off
-
----
-
-apiVersion: v1
-kind: ConfigMap
-metadata:
   name: wiki-config
   namespace: web
 data:
@@ -104,6 +92,7 @@ metadata:
   name: wiki
   namespace: web
 spec:
+  replicas: 1
   selector:
     matchLabels:
       app: wiki
@@ -127,7 +116,7 @@ spec:
       terminationGracePeriodSeconds: 120
       containers:
       - name: wiki-js
-        image: requarks/wiki:2.5.306
+        image: requarks/wiki:2.5.318
         ports:
         - containerPort: 3000
           name: http
@@ -148,8 +137,6 @@ spec:
         - name: "DB_NAME"
           value: "wiki"
         volumeMounts:
-        - name: wiki-persistent-storage
-          mountPath: /var/lib/postgresql/data
         - name: wiki-config
           mountPath: /wiki/config.yml
           subPath: config.yml
@@ -162,7 +149,7 @@ spec:
             cpu: 500m
             memory: 768Mi
       - name: wiki-db
-        image: postgres:11.16
+        image: postgres:17.12
         env:
         - name: "POSTGRES_DB"
           value: "wiki"
@@ -173,16 +160,16 @@ spec:
             secretKeyRef:
               name: wiki
               key: db-pass
+          # Only used when the database is created
+        - name: "POSTGRES_INITDB_ARGS"
+          value: "--set huge_pages=off"
         volumeMounts:
         - name: wiki-persistent-storage
           mountPath: /var/lib/postgresql/data
-        - name: wiki-postgres-hugepages-config
-          mountPath: /usr/share/postgresql/postgresql.conf.sample
-          subPath: postgresql.conf.sample
         resources:
           # Peak 36 MiB working set (10 days to 2026-12-05).
           #
-          # No hugepages-2Mi: wiki-postgres-hugepages-config sets huge_pages = off, so postgres
+          # No hugepages-2Mi: POSTGRES_INITDB_ARGS sets huge_pages = off, so postgres
           # doesn't take pages from the pool the shards use.
           requests:
             cpu: 100m
@@ -194,10 +181,7 @@ spec:
         - name: wiki-persistent-storage
           hostPath:
             type: Directory
-            path: /nfs/wiki
-        - name: wiki-postgres-hugepages-config
-          configMap:
-            name: wiki-postgres-hugepages-config
+            path: /nfs/wiki/postgres-17
         - name: wiki-config
           configMap:
             name: wiki-config

@@ -63,7 +63,7 @@ spec:
                 - monumenta-17
       terminationGracePeriodSeconds: 120
       containers:
-      - image: mariadb:11.7.2
+      - image: mariadb:11.8.10
         name: mysql
         env:
           # This secret was created using:
@@ -74,6 +74,9 @@ spec:
             secretKeyRef:
               name: mysql-secret
               key: password
+          # Updates the system tables after a new version is installed
+        - name: MARIADB_AUTO_UPGRADE
+          value: "1"
         ports:
         - containerPort: 3306
           name: mysql
