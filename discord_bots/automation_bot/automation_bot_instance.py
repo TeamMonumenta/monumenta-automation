@@ -1333,7 +1333,7 @@ If the bot restarts first, the folder is left, and delete_leftovers_in_backgroun
             "command": cmd
         }
         if server_type is not None:
-            data["server_type"] = server_type
+            data["server-type"] = server_type
         await self._socket.send_packet_async(shard, "monumentanetworkrelay.command", data)
 
     async def broadcast_json_msg(self, json_msg, shard="*"):
