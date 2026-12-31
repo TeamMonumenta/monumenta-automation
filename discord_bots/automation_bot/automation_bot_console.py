@@ -17,6 +17,14 @@ run of several commands.
 
 The console waits for anything it scheduled with the schedule command before it exits.
 
+With --listen, commands come in over HTTP instead, until the process is stopped. The body of a POST to /
+holds the commands, one per line, and the answer is their output once they have all finished. Its status is
+200 if every command ran, 500 if one raised an error, and 403 if one was unknown or not allowed. A command
+that ran may still say in its output that it couldn't do what was asked.
+There is no login: anything that can reach the port can run what the console user has the rights to.
+
+    curl --data "shard health" http://localhost:8080/
+
 Exit status: 0 if every command ran, 1 if a command raised an error, 2 if a command was unknown or
 not allowed.
 
@@ -42,6 +50,8 @@ import logging
 import sys
 import time
 import traceback
+
+from aiohttp import web
 
 # Exit statuses
 OK = 0
@@ -86,9 +96,10 @@ def _attachment_name(attachment):
 
 
 class ConsoleContext():
-    """Stands in for the Discord context that replies are sent to; replies go to standard output"""
+    """Stands in for the Discord context that replies are sent to; replies go to standard output and are kept in lines"""
     def __init__(self):
         self._start = time.monotonic()
+        self.lines = []
         self.channel = ConsoleChannel()
         self.author = ConsoleUser()
 
@@ -102,6 +113,7 @@ class ConsoleContext():
         stamp = f"[{elapsed // 3600:02}:{elapsed // 60 % 60:02}:{elapsed % 60:02}]"
         for line in lines:
             print(f"{stamp} {line}", flush=True)
+            self.lines.append(line)
 
 
 class ConsoleBot():
@@ -125,16 +137,20 @@ def _read_commands(interactive):
             return
 
 
-async def run_commands(commands, verbose, keep_going):
+def create_instance(verbose):
     # Imported here so --help works without a bot config
-    from automation_bot_instance import AutomationBotInstance, config
-    from lib_py3.lockout import LockoutException
-    from lib_py3.lib_k8s import KubernetesWaitTimeout
+    from automation_bot_instance import AutomationBotInstance
 
     instance = AutomationBotInstance(ConsoleBot(), {"msg_contents": None})
     if verbose:
         instance._debug = True
-    ctx = ConsoleContext()
+    return instance
+
+
+async def run_commands(instance, ctx, commands, keep_going):
+    from automation_bot_instance import config
+    from lib_py3.lockout import LockoutException
+    from lib_py3.lib_k8s import KubernetesWaitTimeout
 
     status = OK
     commands = iter(commands)
@@ -185,22 +201,68 @@ async def run_commands(commands, verbose, keep_going):
     return status
 
 
+async def run_console(commands, verbose, keep_going):
+    return await run_commands(create_instance(verbose), ConsoleContext(), commands, keep_going)
+
+
+async def send_heartbeats(instance):
+    """Shards hold back messages from a sender until they get a heartbeat from it"""
+    while True:
+        try:
+            await instance._socket.send_heartbeat_async()
+        except Exception as ex:
+            logging.warning("Failed to send rabbitmq heartbeat, will retry shortly: %r", ex)
+        await asyncio.sleep(1)
+
+
+async def listen(port, verbose):
+    instance = create_instance(verbose)
+    # The console runs one command at a time, also when two requests come in together
+    lock = asyncio.Lock()
+
+    async def handle_commands(request):
+        commands = (await request.text()).splitlines()
+        async with lock:
+            ctx = ConsoleContext()
+            result = await run_commands(instance, ctx, commands, keep_going=False)
+        return web.Response(text="".join(f"{line}\n" for line in ctx.lines), status={OK: 200, FAILED: 500, REFUSED: 403}[result])
+
+    async def handle_health(_):
+        return web.Response(text="ok\n")
+
+    app = web.Application()
+    app.add_routes([web.post("/", handle_commands), web.get("/health", handle_health)])
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, port=port).start()
+    print(f"Listening on port {port}", flush=True)
+
+    if instance._socket is None:
+        await asyncio.Event().wait()
+    await send_heartbeats(instance)
+
+
 def main():
     arg_parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     arg_parser.add_argument("commands", nargs="*", help="commands to run in order; standard input if none")
+    arg_parser.add_argument("--listen", type=int, metavar="PORT", help="take commands over HTTP on this port")
     arg_parser.add_argument("-v", "--verbose", action="store_true", help="show the commands the bot runs and their output, like ~verbose")
     args = arg_parser.parse_args()
+    if args.listen is not None and args.commands:
+        arg_parser.error("--listen takes its commands over HTTP")
 
     # The bot's own loggers are set to DEBUG, so the level has to be on the handler
     handler = logging.StreamHandler()
     handler.setLevel(logging.INFO if args.verbose else logging.WARNING)
     logging.basicConfig(level=logging.DEBUG, handlers=[handler])
 
-    interactive = not args.commands and sys.stdin.isatty()
+    interactive = not args.commands and args.listen is None and sys.stdin.isatty()
     commands = args.commands or _read_commands(interactive)
 
     try:
-        return asyncio.run(run_commands(commands, args.verbose, keep_going=interactive))
+        if args.listen is not None:
+            return asyncio.run(listen(args.listen, args.verbose))
+        return asyncio.run(run_console(commands, args.verbose, keep_going=interactive))
     except KeyboardInterrupt:
         return 130
 
