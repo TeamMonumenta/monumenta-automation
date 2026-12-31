@@ -201,6 +201,7 @@ commands:
     - get raffle seed
     - get score
     - get timestamp
+    - heapdump
     - help
     - instances
     - list bots
@@ -216,6 +217,7 @@ commands:
     - player shard transfer
     - player transfer
     - player wipe
+    - profile
     - remind
     - remind me
     - restart
@@ -224,6 +226,7 @@ commands:
     - select
     - sendcommand
     - set score
+    - shard health
     - start
     - stop
     - stop and backup
@@ -271,6 +274,7 @@ permissions:
             - "+broadcastminecraftcommand"
             - "+broadcastproxycommand"
             - "+sendcommand"
+            - "+heapdump"
             - "+deop"
             - "+op"
             - "+player rollback"
@@ -291,6 +295,7 @@ permissions:
             - "+schedule"
             - "+select"
             - "+set score"
+            - "+shard health"
             - "+start"
             - "+stop"
             - "+player find"
@@ -299,6 +304,7 @@ permissions:
             - "+player shard"
             - "+player shard transfer"
             - "+player transfer"
+            - "+profile"
             - "+test"
             - "+testpriv"
             - "+view scores"

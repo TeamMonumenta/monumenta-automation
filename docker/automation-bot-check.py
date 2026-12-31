@@ -14,7 +14,7 @@ MODULES = ["aiohttp", "bitstring", "discord", "feedparser", "git", "kubernetes",
            # Our own code, which also needs quarry and its brigadier.py submodule. These are what
            # automation_bot_instance imports; it can't be imported itself, since it reads the bot's config.
            "automation_bot_lib", "lib_py3.common", "lib_py3.lib_k8s", "lib_py3.lib_sockets", "lib_py3.lockout",
-           "lib_py3.raffle", "lib_py3.redis_scoreboard", "lib_py3.shard_status", "lib_py3.zfs_snapshot_manager",
+           "lib_py3.raffle", "lib_py3.redis_scoreboard", "lib_py3.shard_health", "lib_py3.shard_status", "lib_py3.zfs_snapshot_manager",
            "minecraft.world"]
 CODE_DIRS = ["discord_bots/automation_bot", "quarry/quarry", "utility_code"]
 

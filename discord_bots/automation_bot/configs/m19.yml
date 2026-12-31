@@ -62,6 +62,7 @@ commands:
     - gen server config
     - help
     - list bots
+    - profile
     - restart
     - select
     - start
@@ -108,6 +109,7 @@ permissions:
         "@team monumenta":
             - "@everyone"
             - "+list bots"
+            - "+profile"
             - "+restart"
             - "+select"
             - "+set score"
