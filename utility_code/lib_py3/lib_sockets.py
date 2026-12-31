@@ -365,11 +365,18 @@ class SocketManager():
         await self.send_packet_async("*", self.HEARTBEAT_CHANNEL, {})
 
 
-    def remote_heartbeats(self):
-        """Get heartbeat information about all remote servers"""
+    def remote_heartbeats(self, max_age_seconds=None):
+        """Get heartbeat information about all remote servers
+
+        Old heartbeats are only removed when a message arrives, so they stay while rabbitmq is down.
+        max_age_seconds, if specified, leaves out heartbeats older than that.
+        """
         result = {}
+        now = datetime.utcnow()
         with self._remote_heartbeats_lock:
             for source, full_heartbeat_data in self._remote_heartbeats.items():
+                if max_age_seconds is not None and now - full_heartbeat_data["last_heartbeat"] > timedelta(seconds=max_age_seconds):
+                    continue
                 result[source] = copy.deepcopy(full_heartbeat_data.get("heartbeat_data", None))
         return result
 

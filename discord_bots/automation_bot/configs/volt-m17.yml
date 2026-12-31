@@ -58,6 +58,7 @@ commands:
     - gen server config
     - help
     - list bots
+    - profile
     - restart
     - select
     - stage
@@ -128,6 +129,7 @@ permissions:
             - "+player account transfer"
             - "+player shard"
             - "+player wipe"
+            - "+profile"
             - "+remind"
             - "+restart"
             - "+set score"

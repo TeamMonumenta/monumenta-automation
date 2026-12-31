@@ -44,6 +44,7 @@ from lib_py3.lockout import LockoutAPI, LockoutException
 from lib_py3.raffle import vote_raffle
 from lib_py3.lib_k8s import KubernetesManager
 from lib_py3.lib_sockets import SocketManager
+from lib_py3.shard_health import ShardHealth
 from lib_py3.shard_status import ShardStatusTracker
 from lib_py3.redis_scoreboard import RedisRBoard
 from minecraft.world import World
@@ -197,6 +198,9 @@ class AutomationBotInstance(commands.Cog):
             "deop": self.action_dummy,
             "op": self.action_dummy,
             "sendcommand": self.action_dummy,
+            "shard health": self.action_dummy,
+            "profile": self.action_dummy,
+            "heapdump": self.action_dummy,
 
             "get timestamp": self.action_get_timestamp,
             "remind": self.action_remind,
@@ -426,6 +430,9 @@ class AutomationBotInstance(commands.Cog):
                     self._commands["deop"] = self.action_deop
                     self._commands["op"] = self.action_op
                     self._commands["sendcommand"] = self.action_sendcommand
+                    self._commands["shard health"] = self.action_shard_health
+                    self._commands["profile"] = self.action_profile
+                    self._commands["heapdump"] = self.action_heapdump
                     self._all_commands = set(self._commands.keys())
 
                     self._audit_channel = None
@@ -1327,14 +1334,17 @@ If the bot restarts first, the folder is left, and delete_leftovers_in_backgroun
         folders = [os.path.join(self._server_dir, name) for name in sorted(os.listdir(self._server_dir)) if not name.startswith("0_DELETING_")]
         await self.run(ctx, ["find", *folders, "-xtype", "l"], displayOutput=True)
 
-    async def broadcast_command(self, cmd, server_type="minecraft", shard="*"):
-        """Broadcasts a command to all servers"""
+    async def broadcast_command(self, cmd, server_type="minecraft", shard="*", ttl_seconds=None):
+        """Broadcasts a command to all servers
+
+        ttl_seconds, if specified, drops the command if a server hasn't received it within that many seconds
+        """
         data = {
             "command": cmd
         }
         if server_type is not None:
             data["server-type"] = server_type
-        await self._socket.send_packet_async(shard, "monumentanetworkrelay.command", data)
+        await self._socket.send_packet_async(shard, "monumentanetworkrelay.command", data, ttl_seconds=ttl_seconds)
 
     async def broadcast_json_msg(self, json_msg, shard="*"):
         """Broadcasts a message to all players on all servers, or only on the given shard"""
@@ -4160,6 +4170,132 @@ Examples:
         for shard in shards:
             await self.broadcast_command(shard_cmd, server_type=None, shard=shard)
         await self.display(ctx, "Done!")
+
+    def _minecraft_heartbeats(self):
+        """The latest heartbeat data of each shard on any host, without proxies"""
+        return {name: heartbeat for name, heartbeat in self._socket.remote_heartbeats(max_age_seconds=10).items()
+                if heartbeat.get("server-type", "minecraft") == "minecraft"}
+
+    async def action_shard_health(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
+        '''Shows how busy shards are, the busiest first
+Syntax:
+`{cmdPrefix}shard health [shards]`
+Examples:
+`{cmdPrefix}shard health`
+`{cmdPrefix}shard health valley*`
+Tick is how much of the 50 ms per tick was used over the last 5 seconds. A shard at 100% is lagging.
+One long tick in between barely shows. To catch those, use `{cmdPrefix}profile` with --slow-ticks.
+Free memory goes down until the next garbage collection, so a low value alone isn't a problem.
+Shards that haven't sent a heartbeat for 10 seconds are left out. They are stopped, starting or frozen.'''
+        patterns = message.content[len(config.PREFIX + cmd):].split() or ["*"]
+        heartbeats = self._minecraft_heartbeats()
+        players = self._socket.remote_player_counts() or {}
+
+        rows = []
+        for shard in matching_shards(patterns, set(heartbeats)):
+            health_data = heartbeats[shard].get("shard_health")
+            if health_data is None:
+                continue
+            health = ShardHealth(health_data)
+            rows.append((1.0 - health.tick_health(), health.memory_health(), shard))
+        if not rows:
+            await self.display(ctx, "No matching shards are sending heartbeats")
+            return
+
+        name_width = max(len(shard) for _, _, shard in rows)
+        lines = [f"{'shard':<{name_width}}  tick  free memory  players"]
+        for tick_used, memory_free, shard in sorted(rows, key=lambda row: (-row[0], row[2])):
+            lines.append(f"{shard:<{name_width}}  {tick_used:>4.0%}  {memory_free:>11.0%}  {players.get(shard, 0):>7}")
+        await self.display_verbatim(ctx, "\n".join(lines))
+
+    async def _send_spark_command(self, ctx: discord.ext.commands.Context, shard, spark_command):
+        """Runs a spark command on one shard. Returns False if the shard can't run it now"""
+        if shard not in self._minecraft_heartbeats():
+            await self.display(ctx, f"`{shard}` isn't a shard that is sending heartbeats")
+            return False
+        # A shard that goes down now shouldn't run this when it comes back
+        await self.broadcast_command(f"spark {spark_command}", shard=shard, ttl_seconds=10)
+        return True
+
+    async def action_profile(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
+        '''Records a spark profile of a shard, and posts the file when it is done
+Syntax:
+`{cmdPrefix}profile <shard> [--minutes <1-30>] [--slow-ticks <ms>]`
+Examples:
+`{cmdPrefix}profile valley`
+`{cmdPrefix}profile valley-2 --minutes 10 --slow-ticks 100`
+Records 5 minutes unless told otherwise. --slow-ticks only keeps ticks that took longer than that.
+Does nothing if a profiler that somebody started is already running on that shard.
+To look at the file, open https://spark.lucko.me/ and drop it there.'''
+        parser = CommandArgumentParser(f"{config.PREFIX}{cmd}")
+        parser.add_argument("shard")
+        parser.add_argument("--minutes", type=int, default=5, metavar="<1-30>")
+        parser.add_argument("--slow-ticks", type=int, metavar="<ms>")
+        try:
+            args = parser.parse_text(message.content[len(config.PREFIX + cmd):])
+            if not 1 <= args.minutes <= 30:
+                parser.error("--minutes has to be from 1 to 30")
+            if args.slow_ticks is not None and args.slow_ticks < 1:
+                parser.error("--slow-ticks has to be at least 1")
+        except CommandArgumentError as ex:
+            await self.display(ctx, str(ex))
+            return
+
+        # Each bot profiles the shards on its own host, where it can read the file. A bot with no shards in its config takes any.
+        if self._shards and args.shard not in self._shards:
+            await self.display(ctx, "No specified shards on this server.")
+            return
+
+        # The file's name doesn't say which shard it is from, but the comment is saved in it
+        comment = f"{args.shard}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
+        spark_command = f"profiler start --timeout {args.minutes * 60} --save-to-file --comment {comment}"
+        if args.slow_ticks is not None:
+            spark_command += f" --only-ticks-over {args.slow_ticks}"
+        if not await self._send_spark_command(ctx, args.shard, spark_command):
+            return
+        await self.display(ctx, f"Asked `{args.shard}` for a {args.minutes} minute profile with the comment `{comment}`")
+
+        spark_folder = Path("/home/epic/5_SCRATCH/spark")
+        if not spark_folder.is_dir():
+            return
+        await asyncio.sleep(args.minutes * 60)
+        profile = await self._find_spark_profile(spark_folder, comment)
+        if profile is None:
+            await self.display(ctx, f"{message.author.mention} `{args.shard}` didn't save the profile `{comment}`."
+                               " A profiler may have been running already, or the shard restarted.")
+            return
+        try:
+            await self.send_with_retry(ctx, f"{message.author.mention} Profile of `{args.shard}`, open it on <https://spark.lucko.me/>", file=discord.File(profile))
+        except discord.HTTPException as ex:
+            await self.display(ctx, f"{message.author.mention} Couldn't post the profile, it is saved as {profile}: {ex}")
+
+    async def _find_spark_profile(self, folder, comment):
+        """Waits up to a minute for spark to save the profile with this comment. Returns None if it doesn't"""
+        for _ in range(12):
+            await asyncio.sleep(5)
+            for path in folder.glob("*.sparkprofile"):
+                # The comment is stored as plain text
+                if time.time() - path.stat().st_mtime < 120 and comment.encode() in path.read_bytes():
+                    # Spark may still be writing the file
+                    await asyncio.sleep(5)
+                    return path
+        return None
+
+    async def action_heapdump(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
+        '''Dumps the memory of a shard with spark. **The shard freezes until the dump is written**
+Syntax:
+`{cmdPrefix}heapdump <shard>`
+The heap logger analyzes the dump and reports leaks to the exception tracker.'''
+        parser = CommandArgumentParser(f"{config.PREFIX}{cmd}")
+        parser.add_argument("shard")
+        try:
+            args = parser.parse_text(message.content[len(config.PREFIX + cmd):])
+        except CommandArgumentError as ex:
+            await self.display(ctx, str(ex))
+            return
+
+        if await self._send_spark_command(ctx, args.shard, "heapdump"):
+            await self.display(ctx, f"Asked `{args.shard}` for a heap dump")
 
 
     async def action_update_avatar(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
