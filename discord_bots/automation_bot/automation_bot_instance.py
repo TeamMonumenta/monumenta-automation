@@ -4120,7 +4120,8 @@ Syntax:
 
 
     async def action_sendcommand(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
-        '''Sends a command to a specific shard or proxy instance
+        '''Sends a command to running shards or proxies on any host
+Shards on other hosts are left out until they have finished starting
 Syntax:
 `{cmdPrefix}sendcommand <shard> <command>`
 Examples:
@@ -4147,17 +4148,17 @@ Examples:
                 )
             return
 
-        shards = []
-        for shard in self._shards.keys():
-            if shard_re.fullmatch(shard):
-                shards.append(shard)
+        shards = sorted(shard for shard in await self._running_shards() if shard_re.fullmatch(shard))
+        if not shards:
+            await self.display(ctx, f"No running shards match `{shard_re_str}`")
+            return
 
         if shard_cmd.startswith("/"):
             shard_cmd = shard_cmd[1:]
 
         await self.display(ctx, f"Broadcasting command {shard_cmd!r} to {shards!r}")
         for shard in shards:
-            await self.broadcast_command(shard_cmd, shard=shard)
+            await self.broadcast_command(shard_cmd, server_type=None, shard=shard)
         await self.display(ctx, "Done!")
 
 
