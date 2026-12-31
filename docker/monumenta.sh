@@ -32,6 +32,10 @@ fi
 # Remaining standard arguments
 args="$args -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20 -XX:G1HeapWastePercent=5 -XX:G1MixedGCCountTarget=4 -XX:InitiatingHeapOccupancyPercent=15 -XX:G1MixedGCLiveThresholdPercent=90 -XX:G1RSetUpdatingPauseTimePercent=5 -XX:SurvivorRatio=32 -XX:+PerfDisableSharedMem -XX:MaxTenuringThreshold=1 -Dusing.aikars.flags=https://mcflags.emc.gs -Daikars.new.flags=true -Dlog4j2.formatMsgNoLookups=true -XX:-UseBASE64Intrinsics -XX:TrimNativeHeapInterval=300000"
 
+# All servers on a host share one spark folder. Without this, spark's temporary files go there too, and each server
+# that starts deletes them, which breaks profiles that others are recording.
+args="$args -Dspark.useOsTmpDir=true"
+
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
 
 cd "$SERVER_DIR"
