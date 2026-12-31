@@ -1,0 +1,137 @@
+# The automation bot's console, listening for commands over HTTP instead of Discord.
+# Which commands it has is set in discord_bots/automation_bot/configs/bustybridge.yml
+#
+# There is no ingress. It is reached through the Kubernetes API, for accounts that may use services/proxy on it:
+#   kubectl create --raw /api/v1/namespaces/play/services/bustybridge:8080/proxy/ -f commands.txt
+
+# The automation bot's own account can start and stop shards. This one can only look.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bustybridge
+  namespace: play
+
+---
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bustybridge
+  namespace: play
+rules:
+  - apiGroups:
+      - ""
+      - "apps"
+    resources:
+      - deployments
+      - pods
+    verbs:
+      - get
+      - list
+
+---
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bustybridge
+  namespace: play
+roleRef:
+  kind: Role
+  name: bustybridge
+  apiGroup: rbac.authorization.k8s.io
+subjects:
+ - kind: ServiceAccount
+   name: bustybridge
+   namespace: play
+
+---
+
+# The console never logs in to Discord, but the bot's config needs these keys
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bustybridge-config
+  namespace: play
+data:
+  config.yml: |
+    name: bustybridge
+    login: ""
+    application_id: 0
+    guild_id: 0
+
+---
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: bustybridge
+  namespace: play
+spec:
+  ports:
+  - port: 8080
+  selector:
+    app: bustybridge
+
+---
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bustybridge
+  namespace: play
+  labels:
+    app: bustybridge
+spec:
+  # Two at once would share one RabbitMQ queue and each miss half of the heartbeats
+  strategy:
+    type: Recreate
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bustybridge
+  template:
+    metadata:
+      labels:
+        app: bustybridge
+    spec:
+      priorityClassName: monumenta-infra
+      serviceAccountName: bustybridge
+      volumes:
+        - name: config
+          configMap:
+            name: bustybridge-config
+        # Only has the time of each shard's last status change
+        - name: persistence
+          emptyDir: {}
+      containers:
+      - name: bustybridge
+        image: ghcr.io/teammonumenta/monumenta-automation/monumenta-automation-bot-play
+        command: ["python3", "-u", "./discord_bots/automation_bot/automation_bot_console.py", "--listen", "8080"]
+        volumeMounts:
+        - name: config
+          mountPath: /home/epic/.monumenta_bot
+        - name: persistence
+          mountPath: /home/epic/4_SHARED
+        ports:
+        - containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+        # Restarts it if a command blocks the event loop, which also stops the heartbeats
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 60
+          timeoutSeconds: 10
+          failureThreshold: 5
+        resources:
+          limits:
+            cpu: "1"
+            memory: 512Mi
+          requests:
+            cpu: 50m
+            memory: 128Mi

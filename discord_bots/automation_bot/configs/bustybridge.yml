@@ -1,0 +1,44 @@
+# Runs automation_bot_console.py --listen instead of the Discord bot, see docker/k8s/play/bustybridge.yml
+# Anything that can reach its port can run the commands below, so only add ones that are safe for that
+
+prefix: '~'
+
+rabbitmq:
+    host: "rabbitmq"
+    # Has to be different from every other bot's, or it takes their messages
+    name: "bustybridge"
+    durable: False
+    process_messages: False
+    track_heartbeats: True
+    log_level: 20
+
+k8s_namespace: "play"
+
+reactions_enabled: False
+
+channels: []
+
+server_dir: /home/epic/play
+
+shards: {}
+
+commands:
+    - heapdump
+    - help
+    - list shards
+    - profile
+    - shard health
+
+permissions:
+    users:
+        0: {"name": "console", "rights": [ "@everyone" ]}
+
+    groups_by_role: {}
+
+    groups:
+        "@everyone":
+            - "+heapdump"
+            - "+help"
+            - "+list shards"
+            - "+profile"
+            - "+shard health"
