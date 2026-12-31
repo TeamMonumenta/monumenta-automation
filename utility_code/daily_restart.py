@@ -157,7 +157,7 @@ async def main(socket, k8s):
                 print("Broadcasting restart-empty command to all shards...", flush=True)
                 stop_task = asyncio.create_task(await_stopped(socket, k8s, pending_stop))
                 await socket.send_packet_async("*", "monumentanetworkrelay.command",
-                                               {"command": 'restart-empty', "server_type": 'minecraft'})
+                                               {"command": 'restart-empty', "server-type": 'minecraft'})
 
             await send_broadcast_time(socket, next_target)
 
@@ -167,7 +167,7 @@ async def main(socket, k8s):
     try:
         # Turn on Maintenance
         await socket.send_packet_async("*", "monumentanetworkrelay.command",
-                                       {"command": 'maintenance on', "server_type": 'proxy'})
+                                       {"command": 'maintenance on', "server-type": 'proxy'})
         # Wait for proxies to process command
         await asyncio.sleep(5)
 
@@ -206,7 +206,7 @@ async def main(socket, k8s):
         # Turn maintenance mode back off
         await send_tablist_event(socket, -1)
         await socket.send_packet_async("*", "monumentanetworkrelay.command",
-                                       {"command": 'maintenance off', "server_type": 'proxy'})
+                                       {"command": 'maintenance off', "server-type": 'proxy'})
     except Exception:
         await send_admin_alert(socket, f"Failed to restart the server: {traceback.format_exc()}")
         await send_broadcast_message(socket, [
