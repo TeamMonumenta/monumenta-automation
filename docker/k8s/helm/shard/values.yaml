@@ -101,6 +101,9 @@ cpuReqs: "250m"
 cpuLimits: "2"
 # CPU ActiveProcessorCount - number of cpu threads this shard can see
 cpuActiveProcessorCount: 2
+# Threads that collect garbage while the shard is paused. 0 lets Java choose, which is as many as cpuActiveProcessorCount
+# and makes the pauses long. They do little between pauses, so this can be higher than the processor count.
+gcThreads: 0
 
 # From docker/k8s/priority-classes.yml. Set per namespace in
 # shard_deployment_tool_config.yaml.
