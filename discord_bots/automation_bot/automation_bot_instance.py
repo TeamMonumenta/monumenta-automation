@@ -4220,17 +4220,21 @@ Shards that haven't sent a heartbeat for 10 seconds are left out. They are stopp
     async def action_profile(self, ctx: discord.ext.commands.Context, cmd, message: discord.Message):
         '''Records a spark profile of a shard, and posts the file when it is done
 Syntax:
-`{cmdPrefix}profile <shard> [--minutes <1-30>] [--slow-ticks <ms>]`
+`{cmdPrefix}profile <shard> [--minutes <1-30>] [--slow-ticks <ms> | --garbage]`
 Examples:
 `{cmdPrefix}profile valley`
 `{cmdPrefix}profile valley-2 --minutes 10 --slow-ticks 100`
+`{cmdPrefix}profile valley --garbage`
 Records 5 minutes unless told otherwise. --slow-ticks only keeps ticks that took longer than that.
+--garbage records which code uses up memory. The shard pauses to clean up whenever memory runs full, so less garbage means fewer pauses.
 Does nothing if a profiler that somebody started is already running on that shard.
 To look at the file, open https://spark.lucko.me/ and drop it there.'''
         parser = CommandArgumentParser(f"{config.PREFIX}{cmd}")
         parser.add_argument("shard")
         parser.add_argument("--minutes", type=int, default=5, metavar="<1-30>")
-        parser.add_argument("--slow-ticks", type=int, metavar="<ms>")
+        mode = parser.add_mutually_exclusive_group()
+        mode.add_argument("--slow-ticks", type=int, metavar="<ms>")
+        mode.add_argument("--garbage", action="store_true")
         try:
             args = parser.parse_text(message.content[len(config.PREFIX + cmd):])
             if not 1 <= args.minutes <= 30:
@@ -4249,11 +4253,17 @@ To look at the file, open https://spark.lucko.me/ and drop it there.'''
         # The file's name doesn't say which shard it is from, but the comment is saved in it
         comment = f"{args.shard}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
         spark_command = f"profiler start --timeout {args.minutes * 60} --save-to-file --comment {comment}"
+        if args.garbage:
+            # No --interval, as spark takes it as bytes here
+            spark_command += " --alloc"
+        else:
+            # Spark's default of a sample every 4 ms keeps hitting the same moments of a 50 ms tick, so short tasks are counted far too much or not at all
+            spark_command += " --interval 3.7"
         if args.slow_ticks is not None:
             spark_command += f" --only-ticks-over {args.slow_ticks}"
         if not await self._send_spark_command(ctx, args.shard, spark_command):
             return
-        await self.display(ctx, f"Asked `{args.shard}` for a {args.minutes} minute profile with the comment `{comment}`")
+        await self.display(ctx, f"Asked `{args.shard}` for a {args.minutes} minute {'garbage ' if args.garbage else ''}profile with the comment `{comment}`")
 
         spark_folder = Path("/home/epic/5_SCRATCH/spark")
         if not spark_folder.is_dir():

@@ -39,6 +39,7 @@ config, such as permissions with the console added:
 import argparse
 import asyncio
 import logging
+import re
 import sys
 import time
 import traceback
@@ -93,7 +94,9 @@ class ConsoleContext():
         self.author = ConsoleUser()
 
     async def send(self, content=None, *, file=None, files=None, **_):
-        lines = [] if content is None else (str(content).splitlines() or [""])
+        # Discord shows <t:...> as a time in the reader's time zone
+        content = None if content is None else re.sub(r"<t:(\d+)(:\w)?>", lambda match: time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(int(match[1]))), str(content))
+        lines = [] if content is None else (content.splitlines() or [""])
         for attachment in ([file] if file is not None else []) + list(files or []):
             lines.append(f"(attached file: {_attachment_name(attachment)})")
         if not lines:
