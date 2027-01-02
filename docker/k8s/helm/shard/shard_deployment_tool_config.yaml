@@ -12,6 +12,7 @@
 #   cpuReqs
 #   cpuLimits
 #   cpuActiveProcessorCount
+#   gcThreads
 "shard_config": {
     # Shards that only exist on build
     "dev1"               : { "build": { "node": "m18", "hugePageMB": 2560, "useHTTPForProbes": false, "useSocketForProbes": false }, },
@@ -49,7 +50,7 @@
         "stage": { "node": "m17", "hugePageGB": 3, },
     },
     "valley-3": { "play" : { "node": "m17", "hugePageGB": 7, "cpuActiveProcessorCount": 4}, },
-    "valley-as-4": { "play" : { "node": "m19", "hugePageGB": 7, "cpuActiveProcessorCount": 4}, },
+    "valley-as-4": { "play" : { "node": "m19", "hugePageGB": 7, "cpuActiveProcessorCount": 4, "gcThreads": 6}, },
     "valley-eu-5": { "play" : { "node": "m18", "hugePageGB": 7, "cpuActiveProcessorCount": 4}, },
 
     # R2
@@ -62,7 +63,7 @@
     "isles-2": {
         "play" : { "node": "m17", "hugePageGB": 5, "cpuActiveProcessorCount": 4},
     },
-    "isles-as-3": { "play" : { "node": "m19", "hugePageGB": 5, "cpuActiveProcessorCount": 4}, },
+    "isles-as-3": { "play" : { "node": "m19", "hugePageGB": 5, "cpuActiveProcessorCount": 4, "gcThreads": 6}, },
     "isles-eu-4": { "play" : { "node": "m18", "hugePageGB": 5, "cpuActiveProcessorCount": 4}, },
 
     # R3
@@ -84,7 +85,7 @@
     "ring-7":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4}, },
     "ring-8":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4}, },
     "ring-9":  { "play" : { "node": "m17", "hugePageGB": 8, "cpuActiveProcessorCount": 4}, },
-    "ring-as-10": { "play" : { "node": "m19", "hugePageGB": 8, "cpuActiveProcessorCount": 4}, },
+    "ring-as-10": { "play" : { "node": "m19", "hugePageGB": 8, "cpuActiveProcessorCount": 4, "gcThreads": 6}, },
     "ring-eu-11": { "play" : { "node": "m18", "hugePageGB": 8, "cpuActiveProcessorCount": 4}, },
 
     # Plots
@@ -282,7 +283,7 @@
 "namespace_defaults": {
     # taskBotInstances: in-game bug/suggestion reporting; off until the task-bot-tokens secret exists
     # mojangSessionHost: profile lookups through docker/k8s/mojang-cache.yml, which must be applied first
-    "play" : { "gsheetCredentials": "true" , "fastMetrics": "false", "maps": "true", "cpuActiveProcessorCount": 2, "cpuLimits": "8", "cpuReqs": "250m", "autoHeapDumpEnabled": "true", "taskBotInstances": "bug suggestion", "priorityClassName": "monumenta-play", "mojangSessionHost": "http://mojang-cache.default.svc.cluster.local:8080" },
+    "play" : { "gsheetCredentials": "true" , "fastMetrics": "false", "maps": "true", "cpuActiveProcessorCount": 2, "gcThreads": 8, "cpuLimits": "8", "cpuReqs": "250m", "autoHeapDumpEnabled": "true", "taskBotInstances": "bug suggestion", "priorityClassName": "monumenta-play", "mojangSessionHost": "http://mojang-cache.default.svc.cluster.local:8080" },
     "build": { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "cpuActiveProcessorCount": 2, "cpuLimits": "4", "cpuReqs": "50m", "priorityClassName": "monumenta-build", "mojangSessionHost": "http://mojang-cache.default.svc.cluster.local:8080" },
     "stage": { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "priorityClassName": "monumenta-stage", "mojangSessionHost": "http://mojang-cache.default.svc.cluster.local:8080" },
     "volt" : { "gsheetCredentials": "false", "fastMetrics": "false", "maps": "true", "priorityClassName": "monumenta-volt", "mojangSessionHost": "http://mojang-cache.default.svc.cluster.local:8080" },
